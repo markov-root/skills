@@ -36,6 +36,15 @@ scope · status · report-vs-inference.** Status is one of:
 actually supports. `conflict` — surface the conflict, do not pick a side silently.
 `missing` — **never render as fact**; mark it (below) or cut it.
 
+**Inside a talk there is one ledger, not two.** The ledger is the talk's `research/claims.md`
+(presentation skill; `present claims list`). Its statuses are `VERIFIED | SECONDARY | SOFT |
+UNVERIFIED`, mapped from the four above: `supported` is `VERIFIED` (primary source checked) or
+`SECONDARY`; `partial` is `SECONDARY` or `SOFT` (draft it qualified); `conflict` and `missing` are
+`UNVERIFIED` (a `conflict` row's Notes start `CONFLICT:` and name both sources). Source, supporting
+passage and scope go in the row's Source and Notes cells. The authoritative table is in the
+presentation skill's `knowledge/claims.md`. Outside a talk, keep the ledger in whatever form the
+piece needs; the four statuses stand.
+
 ## The specificity ladder (a repair is a decision, never decoration)
 
 When a claim is vague, choose — top preferred, do **not** climb by inventing:
@@ -59,6 +68,11 @@ When a claim needs support you do not have, drop a marker inline and keep drafti
 ```
 [[SOURCE NEEDED: <the exact claim that needs support>]]
 ```
+
+**In a talk script the marker is not allowed at all** (scripts hold only spoken words, and
+`present script check` rejects it): record the gap as an `UNVERIFIED` ledger row with
+`present claims add <talk> --claim "…" --status UNVERIFIED`, and anchor it in the script's
+annotations. Everywhere else:
 
 Markers are allowed and _visible_ in draft mode. In **final mode they are a hard
 integrity failure**: `scripts/source_wall.py --final` lists every unresolved

@@ -67,7 +67,10 @@ edge ledger never shields a false claim.
 
 Prewrite → draft → revise → edit → proofread, looping. Separate generation from
 editing when blocked (freewrite, "zero drafts", accept an ugly first draft), then
-switch to disciplined revision. Reverse-outline before line-editing. The final
+switch to disciplined revision. Reverse-outline before line-editing. When the
+opening is weak, draft three to five openings of different types (claim,
+question, scene, counterintuitive fact), hide which is which, and pick blind, so
+the safe default does not win by position. The final
 pass is genre-specific ([`genres.md`](genres.md)): docs need runnable steps,
 journalism attribution, science limitations, marketing proof, fiction scene
 function, social a hook. Provenance:

@@ -1,5 +1,62 @@
 # Changelog
 
+## 0.15.1 — 2026-12-01
+
+- Internal rename of the engine attribute that marks on-machine checks (now `runs_locally`) so the
+  publication scan's internal-hostname rule no longer flags it. No behaviour change.
+
+## 0.15.0 — 2026-12-01
+
+- **Reviewer comments and tracked changes are hidden from every check by default** (`comments.py`):
+  Google Docs HTML exports, Word via mammoth or pandoc `--track-changes=all`, the gdoc-comments skill's
+  output, CriticMarkup, Obsidian `%%…%%`, LaTeX `\todo`/`\comment`/`\marginpar`/`\fx*` and the `changes`
+  package. Counted per input; `fix` cannot edit them; `--include-comments` or `comments = "check"` checks
+  them. `writing explain comments`.
+- Inputs that are mostly raw HTML now get a diagnostic telling you to convert them first.
+- LanguageTool auto-start is serialised (grammar and spelling could race to start the container).
+
+## 0.14.0 — 2026-12-01
+
+- **New: the `writing` proofing CLI** (`scripts/writing`, ADR 0010). One verb, any scope:
+  `writing check [CHECK…|all] FILE | FILE:L1-L2 | --section H | --text … [--origin FILE:LINE]`.
+  Checks: `copyedit` (model via `team call`, chain codex-default → glm), `grammar` and `spelling`
+  (LanguageTool, local, auto-started in Docker), `markdown` (rumdl), `links` (lychee), `sources`
+  (source wall), `ai` (Pangram, opt-in). One located, fingerprinted finding schema in the contract v1
+  envelope; `--format text|jsonl`; `findings`, `diff`, `rerun`, `--baseline`; `words add`, `ignore`,
+  inline ignore comments; `--local-only` and `private = true` keep text on the machine.
+- **Self-verification (defence in depth):** text-map invariants and masking report, coverage per
+  check (partial is never reported as clean), anchor equality, engine canaries, model fallback and
+  provenance recorded. The tool checks its own mechanics, never the prose.
+- **`writing fix`:** applies only chosen single-replacement fixes; preview by default; refuses stale
+  files, hidden regions, markup edits, newlines, overlapping or adjacent alternative fixes; verifies
+  byte-level post-conditions and (with LanguageTool) that no new issue appears; atomic write with
+  backup; `writing fix undo`.
+- `SKILL.md`: a Proofing section and a Deliver checklist line; the description now covers proofreading.
+- Hardened after an independent adversarial review: `fix` refuses symlinks, hard links and read-only
+  files, groups a file reached by two paths into one plan, re-hashes before every replace, and requires
+  every character outside a fix to keep its prose/syntax/hidden class; the text map handles CRLF, BOM
+  and TOML front matter, URLs with parentheses, emails, CommonMark HTML blocks and LaTeX comments.
+
+## 0.13.0 — 2026-12-01
+
+- **Removed** the scripts that failed the prove-or-cut trial (audit 0008: they flagged at chance,
+  lift 0.77–0.98, below an unaided careful read): `readability.py`, `hedges.py`,
+  `connectives.py`, `openers.py`, `writing_health.py`, the Vale pack (`scripts/vale/`),
+  `trace_map.py`, `opening_pick.py` and `eval_harness.py`. No other skill called them.
+- Their useful methods stay as instruction: the reverse outline (`SKILL.md` review dimension 1,
+  `knowledge/revision.md`) and the blind pick among alternative openings (`revision.md`).
+- Kept: `source_wall.py`, `pangram.py`, `revoice_check.py`, `voice_fingerprint.py` (talks).
+
+## 0.12.0 — 2026-11-22
+
+- Inside a talk, the claim ledger is the talk's `research/claims.md` (presentation skill), not a
+  second ledger: `SKILL.md` "Fact-integrity floor" and `knowledge/specificity.md` now carry the
+  status mapping (`supported` → `VERIFIED`/`SECONDARY`, `partial` → `SECONDARY`/`SOFT`,
+  `conflict`/`missing` → `UNVERIFIED`) and point to presentation's `knowledge/claims.md`.
+- A talk script carries no `[[SOURCE NEEDED: …]]` marker: a missing source there is an `UNVERIFIED`
+  ledger row (`present claims add`). Outside a talk the marker and `scripts/source_wall.py` are
+  unchanged.
+
 ## 0.11.0 — 2026-11-19
 
 - New `scripts/pangram.py`: an opt-in screen that sends a draft to the Pangram API and lists the

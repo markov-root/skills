@@ -2,19 +2,18 @@
 name: writing
 description: >-
   Produce and revise human-facing prose that is clear, specific, true, and in
-  the intended voice — actively avoiding AI "slop" (generic phrasing, false
-  specificity, flattened voice, ritual transitions). A risk-calibrated editorial
-  control loop: establish the reader contract, draft or rewrite the whole piece
-  coherently, diagnose the most consequential defect and fix it, then check
-  release-critical invariants and stop — rigor scales with the stakes. Routes
-  voice and genre by what is being written, and holds a fact-integrity floor:
-  never invent a study, statistic, date, author, or citation to sound specific.
-  Use when drafting, rewriting, editing, or reviewing essays, articles,
-  explainers, posts, emails, reports, docs, talk and presentation scripts, or
-  speaker notes for a human audience. Do
-  NOT use for machine-facing text or prompt/system-instruction authoring (that is
-  prompt-engineering's domain), for drawing out an under-specified task (that is
-  elicit), or for trivial fully-specified one-liners.
+  the intended voice, avoiding AI "slop" (generic phrasing, false specificity,
+  flattened voice, ritual transitions). A risk-calibrated editorial loop: set
+  the reader contract, draft or rewrite the whole piece, fix the most
+  consequential defect, check release-critical invariants, stop. Routes voice
+  and genre by what is being written and never invents a study, statistic, date,
+  author, or citation. Use when drafting, rewriting, editing, or reviewing
+  essays, articles, explainers, posts, emails, reports, docs, talk scripts, or
+  speaker notes for a human audience, and to proofread a file, section or text
+  chunk for spelling, grammar, typos, punctuation, Markdown structure and dead
+  links with the `writing check` CLI. Do NOT use for machine-facing text or
+  prompt authoring (prompt-engineering), for drawing out an under-specified task
+  (elicit), or for trivial fully-specified one-liners.
 license: Apache-2.0
 compatibility: >-
   Instruction-first. Ships a few small stdlib-only measurement scripts
@@ -25,7 +24,7 @@ compatibility: >-
   and shell tools.
 metadata:
   author: markov-root
-  version: "0.11.0"
+  version: "0.15.1"
 ---
 
 # writing
@@ -103,8 +102,9 @@ avoid _as review judgment_ (context decides — these are not a banned-word list
 When specificity is needed, it is **evidence-bounded**. Never invent an author,
 study, year, or number to sound concrete: false specificity survives casual
 review and is worse than visible vagueness. Where a claim needs support you do
-not have, drop a marker `[[SOURCE NEEDED: <claim>]]` and keep going — see the
-fact-integrity floor below and [`knowledge/specificity.md`](knowledge/specificity.md).
+not have, drop a marker `[[SOURCE NEEDED: <claim>]]` and keep going (inside a talk
+the marker has another home; see the fact-integrity floor below) — see
+[`knowledge/specificity.md`](knowledge/specificity.md).
 
 ### 3. Challenge — diagnose, then one targeted revision
 
@@ -133,8 +133,8 @@ Each labeled by **evidence class**, so a proxy is never mistaken for proof:
 
 1. **Reader/task fit** _(review signal)_ — does a representative reader get the
    point and reach the intended effect? Absorbs structure, genre, usefulness. A
-   reverse-outline lives here; the `scripts/trace_map.py` pass makes "every
-   paragraph earns its place" auditable.
+   reverse outline lives here: write each paragraph's one-line claim, then check
+   that each advances the controlling idea and earns its place.
 2. **Claim integrity** _(hard gate on markers; review signal on truth)_ — are
    material claims supported and appropriately qualified? **Only unresolved
    required source markers are a hard gate** (`scripts/source_wall.py`);
@@ -142,20 +142,19 @@ Each labeled by **evidence class**, so a proxy is never mistaken for proof:
 3. **Voice & preservation** _(review signal)_ — does it keep protected meaning,
    idiolect, and genre-appropriate surface? Absorbs lexical hygiene.
    After a re-voice pass over a slide-sectioned script, `scripts/revoice_check.py
-   BEFORE.md AFTER.md` lists every number, direct quotation, and `## <slide-id>`
+BEFORE.md AFTER.md` lists every number, direct quotation, and `## <slide-id>`
    heading the new version lost or altered (exit 1 on loss); `--annotations`
    also flags stand-off anchors whose quoted span is gone.
 
 Two **screens** — reported as **divergence from the author's own same-genre
 baseline**, never as a score, never as a gate: readability/length and lexical
-hygiene / rhythm density. The **writing-health panel** (`scripts/writing_health.py`)
-composes the individual screens into ONE non-blocking diagnostic — readability
-(`scripts/readability.py`), syntactic hedges/nominalization (`scripts/hedges.py`),
-connective overuse (`scripts/connectives.py`), sentence-opener/expletive
-(`scripts/openers.py`), and the cliché/stock-phrase Vale rule (`scripts/vale/`) —
-alongside the voice fingerprint (`scripts/voice_fingerprint.py`). Each metric is a
-divergence from baseline, **never an aggregate score**. A screen flags for review;
-it never blocks and never auto-fixes.
+hygiene / rhythm density. Apply both by reading, with the catalogue in
+[`knowledge/ai-tells.md`](knowledge/ai-tells.md). The scripted screens
+(readability, hedges, connectives, openers, the Vale cliché pack and their panel)
+were removed in 0.13.0: on real before/after edits they flagged at chance, below
+an unaided careful read (audit 0008). For a talk with an accepted baseline, the
+voice fingerprint (`scripts/voice_fingerprint.py`) remains. A screen flags for
+review; it never blocks and never auto-fixes.
 
 **Detector screen (opt-in; only when the user asks).** `scripts/pangram.py check
 DRAFT.md --provenance agent|human|agent-human-edit|human-agent-edit` sends the
@@ -198,10 +197,47 @@ Not a report template — a short honesty check:
       `[[SOURCE NEEDED: …]]` markers** in final mode (run `scripts/source_wall.py
 --final`; the bare `[[SOURCE NEEDED]]` form is accepted too).
 - [ ] No fabricated study, number, date, author, or citation.
+- [ ] Proofed: `scripts/writing check FILE` ran and every `error` is fixed or
+      deliberately kept (see **Proofing** below).
 - [ ] Voice is the resolved voice; protected spans intact.
 - [ ] **One line of residual risk** — the voice/edge/uncertainty you knowingly
       kept. "Done" is the writer accepting with that statement, not a panel
       signing off.
+
+## Proofing — `scripts/writing`
+
+Objective errors (spelling, grammar, agreement, wrong or missing words,
+punctuation, typography, Markdown structure, dead links, source markers) are
+checked by the `writing` CLI, not by eye (ADR 0010; measured in research 0004).
+One verb, any scope:
+
+```bash
+scripts/writing check FILE.md                      # default set: copyedit grammar spelling markdown sources
+scripts/writing check grammar spelling FILE.md:120-180   # isolated checks on a line range
+scripts/writing check copyedit --text "…" --origin FILE.md:42   # a chunk you just drafted
+scripts/writing check all docs/ --format text      # every check; opt-in ones listed as skipped
+```
+
+Read the findings (`--format text` is the cheapest: `path:line:col: severity
+check/rule: message → fix [id]`), fix what is wrong, then `scripts/writing rerun
+RUN` to see fixed / new / persisting. `scripts/writing fix RUN --ids …` previews
+chosen single-replacement fixes and writes only with `--apply`, behind byte-level
+guards, with `fix undo`. Teach correct names once with `words add`; keep a
+deliberate choice with `ignore ID --reason`. Findings are evidence, not verdicts:
+the tool never rewrites style or resolves disagreements between engines.
+
+- **Comments:** reviewer comments and tracked deletions (Google Docs, Word, CriticMarkup,
+  LaTeX `\todo`, …) are hidden from every check by default and counted in the report;
+  `--include-comments` checks them. `scripts/writing explain comments` lists the formats.
+- **Privacy:** `copyedit` (and opt-in `ai`) send text off the machine. Use
+  `--local-only`, or set `private = true` in the project's `.writing.toml`.
+- **Trust the report's own checks:** a check that is `partial`, `parked`,
+  `unavailable` or `failed` (exit 12) did not cover everything — say so rather
+  than calling the text clean. Coverage, masked text and model fallbacks are in
+  the envelope.
+- Surface: `scripts/writing explain [workflow|integrity|config|privacy]`,
+  `scripts/writing doctor`. Engines (LanguageTool via Docker, rumdl, lychee,
+  `team` for copyedit) are optional; missing ones are reported, never faked.
 
 ## Escalation triggers
 
@@ -221,7 +257,13 @@ Fabricated support is a **veto**, never averaged against prettier prose:
 "missing evidence is not a style defect." Before prose, keep a **claim ledger**
 for checkable propositions (claim → source → supporting passage → status:
 `supported | partial | conflict | missing`); draft only from `supported`, qualify
-`partial`, and never render `missing` as fact. The **specificity ladder** for a
+`partial`, and never render `missing` as fact. **Inside a talk, the ledger is
+the talk's `research/claims.md`** (owned by the `presentation` skill): do not keep a
+second one. Use its statuses (`supported` → `VERIFIED`/`SECONDARY`, `partial` →
+`SECONDARY`/`SOFT`, `conflict`/`missing` → `UNVERIFIED`; the full mapping is in the
+presentation skill's `knowledge/claims.md`), and a missing source is an
+`UNVERIFIED` row (`present claims add`), never a `[[SOURCE NEEDED]]` marker in a
+script. Outside a talk this skill stays generic. The **specificity ladder** for a
 vague claim is a decision, never decoration: _source-backed detail → narrower
 entailed claim → concrete mechanism/example → honest uncertainty → deletion_ — it
 **must never propose** an author, study, year, or number. Full method:

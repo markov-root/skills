@@ -10,8 +10,8 @@ As of 2026 the strongest evidence for "AI tells" is **lexical and corpus-level**
 the weakest is single-token folk detection. **A word is rarely proof — clusters
 of words, uniform rhythm, over-scaffolded structure, and missing specificity are
 the tell.** Use this catalogue as _review judgment_ (context decides), never as a
-gate. The lexical subset is enforced only as a **non-blocking screen** by the Vale
-pack (`scripts/vale/`); this file is the judgment behind it.
+gate. Apply it by reading; no script enforces it (the Vale pack that screened
+the lexical subset was removed in 0.13.0 after flagging at chance, audit 0008).
 
 The skill never uses an AI-text _detector_ as a **gate** or an **authorship
 verdict** about anyone: as detectors of _who_ wrote a text they are gameable,
