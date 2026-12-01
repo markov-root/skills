@@ -24,7 +24,7 @@ compatibility: >-
   and shell tools.
 metadata:
   author: markov-root
-  version: "0.15.1"
+  version: "0.16.0"
 ---
 
 # writing
@@ -238,6 +238,9 @@ the tool never rewrites style or resolves disagreements between engines.
 - Surface: `scripts/writing explain [workflow|integrity|config|privacy]`,
   `scripts/writing doctor`. Engines (LanguageTool via Docker, rumdl, lychee,
   `team` for copyedit) are optional; missing ones are reported, never faked.
+  LanguageTool starts for the run that needs it and is removed afterwards (about
+  10 s added); `writing engine start languagetool` keeps it up between runs
+  until `writing engine stop`.
 
 ## Escalation triggers
 

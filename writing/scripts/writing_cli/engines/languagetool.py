@@ -9,7 +9,9 @@ of the original document, so markup never shifts a location.
 
 from __future__ import annotations
 
+import fcntl
 import json
+import os
 import shutil
 import subprocess
 import threading
@@ -103,7 +105,7 @@ def _docker(*args, timeout=60):
     )
 
 
-def lifecycle(action: str, cfg) -> dict:
+def lifecycle(action: str, cfg, persistent: bool = False) -> dict:
     c = cfg.get("engines", "languagetool", default={})
     url = base_url(cfg)
     name = c.get("container", "writing-languagetool")
@@ -159,7 +161,7 @@ def lifecycle(action: str, cfg) -> dict:
             "--name",
             name,
             "--restart",
-            "unless-stopped",
+            "unless-stopped" if persistent else "no",
             "-p",
             f"127.0.0.1:{c.get('port', 8081)}:8010",
             "-e",
@@ -260,6 +262,117 @@ def matches_for(doc, ctx) -> tuple[list[dict], int]:
         ev.set()
 
 
+# ---------------------------------------------------------------- per-run lifecycle
+# Default `lifecycle = "per-run"`: a run that needs LanguageTool takes a lease,
+# starting the container if necessary; at the end of the run the lease is
+# dropped and, when no other live run holds one and the server is not pinned
+# (`writing engine start`), the container is removed to free its memory.
+# A file lock serialises "start + lease" against "release + stop" across processes.
+_lease_held = False
+_lease_info: dict = {}
+
+
+def _state_paths():
+    from .. import config as _config
+
+    base = _config.state_dir()
+    return (os.path.join(base, "languagetool-leases"), os.path.join(base, "languagetool.pinned"),
+            os.path.join(base, "languagetool.lock"))
+
+
+def _mode(cfg) -> str:
+    return cfg.get("engines", "languagetool", "lifecycle", default="per-run")
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+class _FileLock:
+    def __init__(self, path):
+        self.path = path
+
+    def __enter__(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        self.fh = open(self.path, "a")
+        fcntl.flock(self.fh, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc):
+        fcntl.flock(self.fh, fcntl.LOCK_UN)
+        self.fh.close()
+
+
+def pinned() -> bool:
+    return os.path.exists(_state_paths()[1])
+
+
+def set_pinned(on: bool) -> None:
+    leases, pin, _lock = _state_paths()
+    os.makedirs(os.path.dirname(pin), exist_ok=True)
+    if on:
+        open(pin, "w").close()
+    elif os.path.exists(pin):
+        os.unlink(pin)
+
+
+def acquire(cfg) -> dict:
+    """Make the managed server available for this run and hold a lease on it."""
+    global _lease_held
+    url = base_url(cfg)
+    c = cfg.get("engines", "languagetool", default={})
+    if c.get("url"):
+        return {"ok": _healthy(url), "managed": False}
+    leases, _pin, lock = _state_paths()
+    with _start_lock, _FileLock(lock):
+        if not _lease_held:
+            os.makedirs(leases, exist_ok=True)
+            open(os.path.join(leases, str(os.getpid())), "w").close()
+            _lease_held = True
+        if _healthy(url):
+            _lease_info.setdefault("container", "already-running")
+            return {"ok": True}
+        if not (c.get("auto_start", True) and shutil.which("docker")):
+            return {"ok": False, "error": "no server at " + url}
+        res = lifecycle("start", cfg, persistent=_mode(cfg) == "persistent")
+        if res.get("ok"):
+            _lease_info["container"] = "started-for-this-run" if _mode(cfg) == "per-run" else "started-persistent"
+        return res
+
+
+def release(cfg) -> dict | None:
+    """Drop this run's lease; stop the container when nothing else needs it."""
+    global _lease_held
+    if not _lease_held:
+        return None
+    leases, _pin, lock = _state_paths()
+    with _FileLock(lock):
+        try:
+            os.unlink(os.path.join(leases, str(os.getpid())))
+        except FileNotFoundError:
+            pass
+        _lease_held = False
+        others = []
+        for name in os.listdir(leases) if os.path.isdir(leases) else []:
+            if name.isdigit() and _alive(int(name)):
+                others.append(int(name))
+            else:
+                try:
+                    os.unlink(os.path.join(leases, name))  # stale lease from a crashed run
+                except FileNotFoundError:
+                    pass
+        if others or pinned() or _mode(cfg) != "per-run":
+            return {"stopped": False, "other_runs": len(others), "pinned": pinned()}
+        lifecycle("stop", cfg)
+        return {"stopped": True}
+
+
 class LanguageTool(Engine):
     engine = "languagetool"
 
@@ -277,29 +390,18 @@ class LanguageTool(Engine):
 
     def availability(self, ctx) -> Availability:
         url = base_url(ctx)
-        if not _healthy(url):
-            c = _cfg(ctx)
-            if (
-                c.get("auto_start", True)
-                and not c.get("url")
-                and shutil.which("docker")
-            ):
-                with _start_lock:  # grammar and spelling run concurrently; start once
-                    res = {"ok": True} if _healthy(url) else lifecycle("start", ctx["cfg"])
-                if not res.get("ok"):
-                    return Availability(
-                        False,
-                        reason=f"LanguageTool could not start: {res.get('error')}",
-                        hint=["writing engine start languagetool", "writing doctor"],
-                    )
-            else:
-                why = "no server at " + url
-                hint = (
-                    ["writing engine start languagetool"]
-                    if shutil.which("docker")
-                    else ["install Docker, or set [engines.languagetool] url"]
-                )
-                return Availability(False, reason=why, hint=hint)
+        c = _cfg(ctx)
+        if c.get("url"):
+            if not _healthy(url):
+                return Availability(False, reason="no server at " + url, hint=["writing doctor"])
+            return Availability(True, version=_server_version(url) or "?")
+        if not shutil.which("docker") and not _healthy(url):
+            return Availability(False, reason="no server at " + url,
+                                hint=["install Docker, or set [engines.languagetool] url"])
+        res = acquire(ctx["cfg"])
+        if not res.get("ok"):
+            return Availability(False, reason=f"LanguageTool could not start: {res.get('error')}",
+                                hint=["writing engine start languagetool", "writing doctor"])
         return Availability(True, version=_server_version(url) or "?")
 
     def canary(self, ctx):
@@ -315,6 +417,8 @@ class LanguageTool(Engine):
         return n >= 1, f"expected a grammar match in {CANARY!r}, got {n}"
 
     def run(self, docs, ctx, out) -> None:
+        out.meta["container"] = _lease_info.get("container", "configured-server")
+        out.meta["lifecycle"] = "pinned" if pinned() else _mode(ctx["cfg"])
         for d in docs:
             matches, checked = matches_for(d, ctx)
             out.checked_chars += checked

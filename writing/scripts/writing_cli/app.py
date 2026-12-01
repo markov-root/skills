@@ -692,7 +692,7 @@ EXPLAIN_TOPICS = {
     "config": "Discovery: --config, nearest .writing.toml, ~/.config/writing/config.toml. Keys: language "
     "(en-US|en-GB), private, allow_remote, max_cost_usd, [dictionary] words/files, "
     "[checks.<name>] disable_rules, [checks.copyedit] models/chunk_words/parallel/runs, "
-    "[checks.ai] enabled, [engines.languagetool] url/auto_start/port/image. Sidecars: "
+    "[checks.ai] enabled, [engines.languagetool] url/auto_start/port/image/lifecycle (per-run: started for a run and removed after it unless another run holds a lease or `writing engine start` pinned it; persistent: kept running). Sidecars: "
     ".writing-words.txt, .writing-ignores.jsonl. Inline: <!-- writing-ignore [check[/RULE]] --> "
     "(next line), <!-- writing-disable … --> … <!-- writing-enable -->.",
 }
@@ -778,7 +778,20 @@ def cmd_engine(args, ctx) -> Result:
 
     cfg = cfgmod.load(ctx["config"], os.getcwd())
     ctx["cfg"] = cfg
-    data = lifecycle(args.action, cfg)
+    from .engines.languagetool import set_pinned
+    if args.action == "start":
+        data = lifecycle("start", cfg, persistent=True)
+        if data.get("ok"):
+            set_pinned(True)  # kept running across runs until `writing engine stop`
+        data["pinned"] = True
+    elif args.action == "stop":
+        set_pinned(False)
+        data = lifecycle("stop", cfg)
+    else:
+        from .engines.languagetool import pinned
+        data = lifecycle("status", cfg)
+        data["pinned"] = pinned()
+        data["lifecycle"] = cfg.get("engines", "languagetool", "lifecycle", default="per-run")
     res = Result(
         OK if data.get("ok") else UNAVAILABLE,
         data,
@@ -1059,6 +1072,14 @@ def main(argv: list[str] | None = None) -> int:
             {},
             [Diagnostic("internal-error", "error", f"{type(exc).__name__}: {exc}")],
         )
+    if "cfg" in ctx:  # per-run LanguageTool: drop this run's lease, stop the container if unused
+        try:
+            from .engines.languagetool import release
+            rel = release(ctx["cfg"])
+            if rel and rel.get("stopped") and isinstance(res.data, dict):
+                res.data.setdefault("languagetool", {})["stopped_after_run"] = True
+        except Exception as exc:  # never lose the envelope over cleanup
+            res.diagnostics.append(Diagnostic("languagetool-release", "warning", str(exc)))
     env = envelope(
         command, res, version(), int((time.monotonic() - t0) * 1000), ctx.get("run_id")
     )

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.16.0 — 2026-12-01
+
+- **LanguageTool runs per check run by default** (`[engines.languagetool] lifecycle = "per-run"`):
+  the container starts when a run needs it and is removed when the run ends, so its ~1 GB is freed.
+  Concurrent runs share it through leases (it stops only when the last run ends; stale leases from
+  crashed runs are ignored). `writing engine start` pins it until `writing engine stop`;
+  `lifecycle = "persistent"` keeps it up. `fix`'s re-check uses the same lease.
+
 ## 0.15.1 — 2026-12-01
 
 - Internal rename of the engine attribute that marks on-machine checks (now `runs_locally`) so the

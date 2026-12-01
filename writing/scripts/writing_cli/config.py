@@ -61,6 +61,7 @@ DEFAULTS: dict = {
             "image": "erikvl87/languagetool:latest",
             "container": "writing-languagetool",
             "java_xmx": "1g",
+            "lifecycle": "per-run",  # per-run: start for a run, stop after | persistent
         },
     },
     "mask_warn_ratio": 0.35,

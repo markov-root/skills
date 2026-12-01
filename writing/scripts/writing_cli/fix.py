@@ -255,8 +255,9 @@ def _recheck(plan: dict, ctx) -> list[str]:
         from .engines import languagetool as ltmod
         from .inputs import Document
 
-        if not ltmod._healthy(ltmod.base_url(ctx)):
-            return ["recheck skipped: LanguageTool not running"]
+        got = ltmod.acquire(ctx["cfg"])  # per-run lease; released when the command ends
+        if not got.get("ok"):
+            return [f"recheck skipped: LanguageTool unavailable ({got.get('error', 'not running')})"]
         new = plan["new"]
         doc = Document(
             plan["input"]["path"],
