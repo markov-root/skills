@@ -21,7 +21,7 @@ compatibility: >-
   the authored-render engine. The `image-generation` skill is an optional
   delegate, capability-detected and never a hard dependency.
 metadata:
-  version: "0.10.0"
+  version: "0.10.2"
 ---
 
 # visuals
@@ -33,7 +33,7 @@ holds them together. It deliberately owns **no opinion about what a graphic
 draws**; scaffolds emit contract wiring only, and no command ranks, scores, or
 grades a design.
 
-## Status at this version (0.9.0)
+## Status
 
 Implemented: `bump`, `data`, `doctor`, `image`, `index`, `init`, `new`,
 `render`, `publish`, `measure`, `check`, `probe`, `improve`, `sources`, `theme`,
@@ -65,6 +65,9 @@ scripts/visuals image <slug> --prompt "..."   # dry-run; --execute is the paid c
 scripts/visuals theme show <name>    # every resolved token WITH its resolution step
 scripts/visuals doctor --json        # per-item readiness verdict
 ```
+
+Animation and video (`visuals image --animate`, `visuals video`) are planned, not built
+(task 0031): no video capability exists at this version, so say so rather than improvising one.
 
 ## What each command guarantees
 

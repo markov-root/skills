@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.2 — 2026-11-22
+
+- State that animation and video are planned, not built, now that the `animate` and `openrouter-video` skills are retired into visuals. (task: 0031)
+
+## 0.10.1 — 2026-11-22
+
+- Fixed the stale "Status at this version (0.9.0)" heading in `SKILL.md` to "Status".
+
 ## 0.10.0 — 2026-11-22
 
 Measurement completes (tasks 0011 and 0012), and two fixes.
