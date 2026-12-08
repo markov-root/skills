@@ -1,0 +1,10 @@
+{
+  "schema": "skill-feedback-features/v1",
+  "capability": "skill-feedback",
+  "derive": {
+    "script": "scripts/skill-feedback",
+    "args": ["explain", "--json"],
+    "select": "commands",
+    "timeout_s": 15
+  }
+}

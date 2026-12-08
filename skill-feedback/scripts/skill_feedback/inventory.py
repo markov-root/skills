@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
-import tomllib
 from pathlib import Path
 
-from .model import FeedbackError, SKILL_NAME_PATTERN, _validate_skill_name
+from .model import (
+    FeedbackError,
+    NotFound,
+    SKILL_NAME_PATTERN,
+    _is_plugin_reference,
+    _validate_skill_name,
+    _validate_skill_reference,
+)
 
 HOME = Path(os.environ.get("HOME", str(Path.home())))
 
@@ -36,6 +43,9 @@ FEEDBACK_HOME = Path(
 def known_skills() -> list[str]:
     """Return inventory, installed, system, and pending-outbox skill names."""
     names = {entry["name"] for entry in _inventory()["entries"]}
+    # Deliberately not SKILL.md-gated (task 0019 F2 applies to the inventory):
+    # this is the record allow-list, and an unreadable installed copy (e.g. a
+    # harness-owned system skill) must still be recordable to the pending outbox.
     for root in (CLAUDE_SKILLS, AGENTS_SKILLS, CODEX_SKILLS):
         if root.is_dir():
             try:
@@ -115,6 +125,8 @@ def _inventory_from_registry_override() -> dict:
             "entries": [],
             "error": f"cannot enumerate registry override: {exc}",
         }
+    import tomllib  # deferred: only legacy registry manifests are TOML (task 0034)
+
     for path in manifests:
         try:
             manifest = tomllib.loads(path.read_text())
@@ -304,6 +316,96 @@ def _scripts_executables(skill_artifact: Path) -> dict:
     return out
 
 
+def _installed_skill_dirs(root: Path) -> list[tuple[str, Path]]:
+    """Installed skill directories under one harness root, sorted by name.
+
+    A directory counts only when it holds a readable ``SKILL.md`` (task 0019 F2):
+    a stray pattern-named folder is not a skill. The display name is the directory
+    name when it is a valid skill name, else the SKILL.md frontmatter ``name``."""
+    if not root.is_dir():
+        return []
+    found = []
+    try:
+        subs = sorted(root.iterdir())
+    except OSError:
+        return []
+    for sub in subs:
+        try:
+            if not sub.is_dir() or not (sub / "SKILL.md").is_file():
+                continue
+        except OSError:
+            continue
+        name = (
+            sub.name
+            if SKILL_NAME_PATTERN.fullmatch(sub.name)
+            else _read_frontmatter_name(sub / "SKILL.md")
+        )
+        if name:
+            found.append((name, sub))
+    return found
+
+
+_SOURCE_SKILLS_CACHE: dict[Path, dict[str, Path]] = {}
+_SOURCE_REPOS_CACHE: dict[Path, dict[str, Path]] = {}
+
+
+def _declared_skill(repo: Path) -> tuple[str, Path] | None:
+    """The (name, artifact-owning root) a source repo declares through a SKILL.md.
+
+    Order: B-workspace ``public/SKILL.md``, repo-root ``SKILL.md``, legacy
+    ``skill/SKILL.md``, then the recorded child-folder deviation (task 0069), whose
+    root is that child folder."""
+    for md in (
+        repo / "public" / "SKILL.md",
+        repo / "SKILL.md",
+        repo / "skill" / "SKILL.md",
+    ):
+        name = _read_frontmatter_name(md)
+        if name:
+            return name, repo
+    try:
+        children = sorted(p for p in repo.iterdir() if p.is_dir())
+    except OSError:
+        children = []
+    for child in children:
+        name = _read_frontmatter_name(child / "SKILL.md")
+        if name:
+            return name, child
+    return None
+
+
+def _source_repositories() -> list[Path]:
+    try:
+        return sorted(p for p in SKILLS_HOME.iterdir() if p.is_dir())
+    except OSError as exc:
+        raise FeedbackError(
+            f"cannot enumerate skill source home {SKILLS_HOME}: {exc}"
+        ) from exc
+
+
+def _source_skills() -> dict[str, Path]:
+    """Name -> artifact-owning root for every SKILL.md-declared source repo.
+
+    Scanned once per process (task 0019) in sorted order; on a duplicate name the
+    first sorted repo wins — the same tie-break as :func:`source_repo_by_name`, so
+    inventory and the record path cannot split-brain (task 0019 F1)."""
+    cached = _SOURCE_SKILLS_CACHE.get(SKILLS_HOME)
+    if cached is not None:
+        return cached
+    found: dict[str, Path] = {}
+    if SKILLS_HOME.is_dir():
+        try:
+            repositories = _source_repositories()
+        except FeedbackError:
+            repositories = []
+        for repo in repositories:
+            declared = _declared_skill(repo)
+            if declared and declared[0] not in found:
+                found[declared[0]] = declared[1]
+    _SOURCE_SKILLS_CACHE[SKILLS_HOME] = found
+    return found
+
+
 def _inventory_from_filesystem() -> dict:
     """Synthesize the skill inventory from installed + source skill artifacts.
 
@@ -318,39 +420,12 @@ def _inventory_from_filesystem() -> dict:
         if name and name not in seen:
             seen[name] = root
 
-    if SKILLS_HOME.is_dir():
-        try:
-            for repo in SKILLS_HOME.iterdir():
-                if not repo.is_dir():
-                    continue
-                for md in (
-                    repo / "public" / "SKILL.md",
-                    repo / "SKILL.md",
-                    repo / "skill" / "SKILL.md",
-                ):
-                    name = _read_frontmatter_name(md)
-                    if name:
-                        add(name, repo)
-                        break
-        except OSError:
-            pass
+    for name, root in _source_skills().items():
+        add(name, root)
 
     for root in (CLAUDE_SKILLS, AGENTS_SKILLS, CODEX_SKILLS, CODEX_SKILLS / ".system"):
-        if not root.is_dir():
-            continue
-        try:
-            for sub in root.iterdir():
-                if not sub.is_dir():
-                    continue
-                name = (
-                    sub.name
-                    if SKILL_NAME_PATTERN.fullmatch(sub.name)
-                    else _read_frontmatter_name(sub / "SKILL.md")
-                )
-                if name:
-                    add(name, sub)
-        except OSError:
-            pass
+        for name, sub in _installed_skill_dirs(root):
+            add(name, sub)
 
     entries: list[dict] = []
     for name in sorted(seen):
@@ -407,6 +482,8 @@ def installed_skill_dir(name: str) -> Path | None:
         CODEX_SKILLS / name,
         CODEX_SKILLS / ".system" / name,
     )
+    # Deliberately not SKILL.md-gated (unlike inventory, task 0019 F2): a record
+    # for an unreadable installed copy must still reach the pending outbox.
     return next((path for path in candidates if path.exists()), None)
 
 
@@ -426,7 +503,7 @@ def _repo_root(start: Path) -> Path:
 
 
 def source_repo_by_name(name: str) -> Path | None:
-    """Repo under SKILLS_HOME whose skill.toml declares this ``name``.
+    """Repo under SKILLS_HOME that declares this ``name`` (SKILL.md or skill.toml).
 
     A repo that *declares* it owns the skill is authoritative for its feedback —
     this beats the registry when a skill was installed as a copy (registry points
@@ -434,34 +511,34 @@ def source_repo_by_name(name: str) -> Path | None:
     """
     if not SKILLS_HOME.is_dir():
         return None
-    try:
-        repositories = sorted(p for p in SKILLS_HOME.iterdir() if p.is_dir())
-    except OSError as exc:
-        raise FeedbackError(
-            f"cannot enumerate skill source home {SKILLS_HOME}: {exc}"
-        ) from exc
-    for repo in repositories:
-        if _declared_name(repo) == name:
-            return repo
-    return None
+    # Memoised per process (task 0019): feedback_dir() calls this for every skill
+    # a command touches, and each uncached call re-read every SKILL.md in the home.
+    by_name = _SOURCE_REPOS_CACHE.get(SKILLS_HOME)
+    if by_name is None:
+        by_name = {}
+        for repo in _source_repositories():
+            declared = _declared_name(repo)
+            if declared and declared not in by_name:
+                by_name[declared] = repo
+        _SOURCE_REPOS_CACHE[SKILLS_HOME] = by_name
+    return by_name.get(name)
 
 
 def _declared_name(repo: Path) -> str | None:
     """The skill name a repo declares, from SKILL.md or legacy skill.toml.
 
     Prefers the B-workspace ``public/SKILL.md``, then a repo-root or legacy
-    ``skill/SKILL.md``, then ``skill.toml`` for surviving legacy repos.
+    ``skill/SKILL.md``, then the recorded layout deviation: a direct child
+    folder holding ``SKILL.md`` (task 0069, e.g. ``skill-manager/``), then
+    ``skill.toml`` for surviving legacy repos.
     """
-    for md in (
-        repo / "public" / "SKILL.md",
-        repo / "SKILL.md",
-        repo / "skill" / "SKILL.md",
-    ):
-        name = _read_frontmatter_name(md)
-        if name:
-            return name
+    declared = _declared_skill(repo)
+    if declared:
+        return declared[0]
     manifest = repo / "skill.toml"
     if manifest.is_file():
+        import tomllib  # deferred (task 0034)
+
         try:
             declared = tomllib.loads(manifest.read_text()).get("name")
             if declared:
@@ -476,15 +553,26 @@ def feedback_dir(name: str, override: str | None = None) -> Path:
 
     Preference order:
       1. explicit --dir override
-      2. a source repo under SKILLS_HOME that declares ``name`` in its skill.toml
+      2. a source repo under SKILLS_HOME that declares ``name`` (public/
+         SKILL.md, a repo-root or legacy ``skill/SKILL.md``, or the recorded
+         child-folder deviation) — the source workspace wins over any
+         installed copy
       3. the source repo behind the registry ``skill_dir`` (follow symlinks, walk
          up to the nearest .git / skill.toml)
       4. the installed skill dir itself (vendored skills with no source repo)
       5. an installed Claude, Agent Skills, or Codex system skill directory
+
+    Plugin references (``plugin:name``) have no local source workspace; this
+    raises NotFound and the caller routes their notes to the private outbox.
     """
-    _validate_skill_name(name)
+    _validate_skill_reference(name)
     if override:
         return Path(override).expanduser().resolve() / "docs" / "feedback"
+    if _is_plugin_reference(name):
+        raise NotFound(
+            f"plugin skill {name!r} has no local source workspace; "
+            "qualitative notes are held in the private outbox instead"
+        )
 
     repo = source_repo_by_name(name)
     if repo is not None:
@@ -499,7 +587,7 @@ def feedback_dir(name: str, override: str | None = None) -> Path:
     if installed is not None:
         return _resolve_feedback_root(installed.resolve())
 
-    raise FeedbackError(
+    raise NotFound(
         f"unknown skill {name!r}: no registry entry or installed skill directory.\n"
         f"known skills: {', '.join(known_skills()) or '(registry empty)'}\n"
         f"pass --dir PATH to write feedback somewhere explicit."
@@ -510,13 +598,39 @@ def _resolve_feedback_root(target: Path) -> Path:
     """Docs-feedback home for a skill root, honouring the <name>/{public,dev} layout.
 
     Under the B-workspace shape the writable factory owns ``dev/docs/feedback``;
-    legacy and installed (non-B-workspace) skills keep ``docs/feedback``.
+    legacy and installed (non-B-workspace) skills keep ``docs/feedback``. The
+    recorded child-folder deviation (task 0069) maps to the enclosing
+    workspace's ``dev/docs/feedback`` when that exists.
     """
     if target.name == "public" and (target.parent / "dev").is_dir():
         return target.parent / "dev" / "docs" / "feedback"
     if (target / "dev").is_dir():
         return target / "dev" / "docs" / "feedback"
+    if (
+        _read_frontmatter_name(target / "SKILL.md")
+        and (target.parent / "dev").is_dir()
+        and not (target.parent / "public").is_dir()
+    ):
+        return target.parent / "dev" / "docs" / "feedback"
     return target / "docs" / "feedback"
+
+
+def inside_installed_copy(path: Path) -> bool:
+    """Whether *path* resolves inside a harness's installed skill directory.
+
+    Notes written there live in a deployed copy that a reinstall or upgrade
+    replaces, so they are not upgrade-durable (task 0019 F3)."""
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return False
+    for root in (CLAUDE_SKILLS, AGENTS_SKILLS, CODEX_SKILLS):
+        try:
+            resolved.relative_to(root.resolve())
+        except (OSError, ValueError):
+            continue
+        return True
+    return False
 
 
 def _path_is_writable(path: Path) -> bool:
@@ -525,3 +639,202 @@ def _path_is_writable(path: Path) -> bool:
     while not candidate.exists() and candidate != candidate.parent:
         candidate = candidate.parent
     return candidate.is_dir() and os.access(candidate, os.W_OK | os.X_OK)
+
+
+# ---- task 0067: which artifact copy and version a note was recorded against ----
+
+_VERSION_TEXT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$")
+
+
+def read_skill_version(md_path: Path) -> str | None:
+    """``metadata.version`` (or a top-level ``version``) from a SKILL.md frontmatter.
+
+    Returns None when the file is missing, unparseable, or the value is not a
+    plain version token; a version is never guessed.
+    """
+    try:
+        lines = md_path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return None
+    if not lines or lines[0].strip() != "---":
+        return None
+    in_metadata = False
+    top_level: str | None = None
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        if not line.strip():
+            continue
+        if line[:1] not in (" ", "\t"):
+            in_metadata = line.strip() == "metadata:"
+            match = re.match(r"^version:\s*(.+?)\s*$", line)
+            if match:
+                top_level = match.group(1).strip().strip("\"'")
+            continue
+        if in_metadata:
+            match = re.match(r"^\s+version:\s*(.+?)\s*$", line)
+            if match:
+                value = match.group(1).strip().strip("\"'")
+                return value if _VERSION_TEXT.fullmatch(value) else None
+    if top_level and _VERSION_TEXT.fullmatch(top_level):
+        return top_level
+    return None
+
+
+def _source_skill_md(name: str) -> Path | None:
+    """The source-workspace SKILL.md for *name*, or None when only installs exist."""
+    repo = source_repo_by_name(name)
+    if repo is None:
+        skill_dir = registry_skill_dir(name)
+        if skill_dir is None or not skill_dir.exists():
+            return None
+        real = skill_dir.resolve()
+        try:
+            real.relative_to(SKILLS_HOME.resolve())
+        except ValueError:
+            return None  # the registry points at an installed copy, not a source
+        repo = real
+    for md in (
+        repo / "public" / "SKILL.md",
+        repo / "SKILL.md",
+        repo / "skill" / "SKILL.md",
+    ):
+        if md.is_file():
+            return md
+    try:
+        children = sorted(p for p in repo.iterdir() if p.is_dir())
+    except OSError:
+        children = []
+    for child in children:
+        if _read_frontmatter_name(child / "SKILL.md"):
+            return child / "SKILL.md"
+    return None
+
+
+def _version_order(value: str | None) -> tuple[int, ...] | None:
+    if not value:
+        return None
+    parts = value.split("-", 1)[0].split("+", 1)[0].split(".")
+    if not all(part.isdigit() for part in parts):
+        return None
+    return tuple(int(part) for part in parts)
+
+
+def resolve_skill_version(name: str) -> dict:
+    """Version capture for a note recorded without ``--skill-version`` (task 0067).
+
+    ``version``/``copy`` come from the SKILL.md the CLI resolves for *name*: the
+    source workspace when one exists (the same preference as :func:`feedback_dir`),
+    else the installed copy. ``installed_version`` is the installed copy's version
+    when that copy is a separate file from the source, so a stale install stays
+    visible; ``installed_stale`` is True only when both versions parse and the
+    installed one is older, None when undecidable. Nothing is inferred: a field is
+    None when its file or value is absent.
+    """
+    capture = {
+        "version": None,
+        "copy": None,
+        "installed_version": None,
+        "installed_stale": None,
+    }
+    try:
+        _validate_skill_name(name)
+        source_md = _source_skill_md(name)
+        installed = installed_skill_dir(name)
+    except FeedbackError:
+        return capture
+    installed_md = installed / "SKILL.md" if installed is not None else None
+    if installed_md is not None and not installed_md.is_file():
+        installed_md = None
+    source_version = read_skill_version(source_md) if source_md else None
+    installed_version = read_skill_version(installed_md) if installed_md else None
+    if source_version is not None:
+        capture["version"], capture["copy"] = source_version, "source"
+    elif installed_version is not None:
+        capture["version"], capture["copy"] = installed_version, "installed"
+    separate_copy = installed_md is not None and not (
+        source_md is not None and installed_md.resolve() == source_md.resolve()
+    )
+    if separate_copy and capture["copy"] == "source" and installed_version:
+        capture["installed_version"] = installed_version
+        newer = _version_order(source_version)
+        older = _version_order(installed_version)
+        if newer is not None and older is not None:
+            capture["installed_stale"] = older < newer
+    return capture
+
+
+# ---- task 0066: release dates from a skill's CHANGELOG ----
+
+_RELEASE_HEADING = re.compile(
+    r"^## \[?(?P<version>[0-9][A-Za-z0-9.+_-]*)\]? — (?P<date>\d{4}-\d{2}-\d{2})[ \t]*$",
+    re.MULTILINE,
+)
+
+
+def skill_changelog(name: str) -> Path | None:
+    """The CHANGELOG.md beside the SKILL.md resolved for *name* (source first)."""
+    _validate_skill_name(name)
+    md = _source_skill_md(name)
+    if md is None:
+        installed = installed_skill_dir(name)
+        md = installed / "SKILL.md" if installed is not None else None
+    if md is None:
+        return None
+    changelog = md.parent / "CHANGELOG.md"
+    return changelog if changelog.is_file() else None
+
+
+def changelog_releases(text: str) -> list[dict]:
+    """Dated ``## X — YYYY-MM-DD`` releases in file order, with their section text."""
+    matches = list(_RELEASE_HEADING.finditer(text))
+    releases = []
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        releases.append(
+            {
+                "version": match.group("version"),
+                "date": match.group("date"),
+                "section": text[match.start() : end].rstrip() + "\n",
+            }
+        )
+    return releases
+
+
+def release_window(name: str, version: str) -> dict:
+    """Locate release *version* in *name*'s CHANGELOG.
+
+    Returns ``{version, date, previous_version, previous_date, changelog,
+    section_sha256}``. ``previous_*`` is the nearest older release with a strictly
+    earlier date (same-day releases share one window), None for the first release.
+    Raises NotFound when the CHANGELOG or the release heading is absent.
+    """
+    changelog = skill_changelog(name)
+    if changelog is None:
+        raise NotFound(f"no CHANGELOG.md found for skill {name!r}")
+    try:
+        text = changelog.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise FeedbackError(f"cannot read {changelog}: {exc}") from exc
+    releases = changelog_releases(text)
+    position = next(
+        (i for i, item in enumerate(releases) if item["version"] == version), None
+    )
+    if position is None:
+        raise NotFound(
+            f"release {version!r} has no `## {version} — YYYY-MM-DD` heading in "
+            f"{changelog}"
+        )
+    release = releases[position]
+    previous = next(
+        (item for item in releases[position + 1 :] if item["date"] < release["date"]),
+        None,
+    )
+    return {
+        "version": release["version"],
+        "date": release["date"],
+        "previous_version": previous["version"] if previous else None,
+        "previous_date": previous["date"] if previous else None,
+        "changelog": str(changelog),
+        "section_sha256": hashlib.sha256(release["section"].encode()).hexdigest(),
+    }

@@ -44,6 +44,7 @@ Every event contains:
 | `session.harness` | no | `claude`, `codex`, `opencode`, or another harness |
 | `actor.type` | yes | `agent`, `user`, `automation`, or `system` |
 | `source` | yes | Provenance class for the event |
+| `origin` | no | How the event was produced: `interactive`, `test`, `scheduled`, or `automation` |
 | `task.class` | no | Privacy-safe workload class |
 | `tags` | yes | String list, possibly empty |
 | `privacy` | yes | Content-inclusion and redaction facts |
@@ -51,6 +52,24 @@ Every event contains:
 
 Unknown values are `null` or omitted according to the schema; never invent model, provider, cost, or
 user confirmation.
+
+### Event origin (task 0037)
+
+New events carry a top-level `origin` saying how they were produced:
+
+- `interactive` — a normal agent/human session (default).
+- `test` — emitted from inside an automated test run (`PYTEST_CURRENT_TEST` set).
+- `scheduled` — emitted by a timer or recurring job.
+- `automation` — emitted by other unattended automation.
+
+Resolution order: an explicit `SKILL_FEEDBACK_ORIGIN` wins (invalid values are a usage error, exit 2);
+otherwise `test` when `PYTEST_CURRENT_TEST` is set; otherwise `interactive`. The field is optional in
+the schema so historic events remain valid; consumers read a missing `origin` as `unknown`.
+
+`stats` and `events` exclude `origin=test` events by default and report how many were excluded
+(`stats --json` returns a top-level `"excluded": {"origin": {"test": <n>}}`); pass `--include-test`
+to see them, and `--group-by origin` to split by origin. Historic test bursts in the existing ledger
+are not backfilled by this change.
 
 ## 3. Event types
 
@@ -163,3 +182,8 @@ records the historical privacy-remediation exception.
   appropriate comparison.
 - Run learned recommendations in shadow mode before allowing them to change routing.
 - Preserve deterministic safety and policy gates regardless of learned scores.
+- Read forward-compatibly (task 0027): a well-formed event whose `event_type` this release does not
+  know was written by a newer release; readers skip it instead of failing the whole ledger, ledger
+  rewrites (delete, retention, privacy migration) keep it, and `doctor` counts it as
+  `unknown_event_type`. A `privacy.review.acknowledged` event from another scanner version reads as
+  a stale review. Writers still emit only known types and the current scanner version.

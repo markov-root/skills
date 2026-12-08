@@ -149,6 +149,12 @@ environment-scoped emergency/diagnostic opt-outs.
   labelled contact/person fields. It cannot reliably classify arbitrary proper names or infer when
   otherwise innocuous prose identifies someone. Prefer generalized prose; use
   `--privacy-reviewed` only after a real review.
+- The screen deliberately passes forms that name no one: a bare `~/` path, a version-labelled
+  dotted quad (`version 1.2.3.4`), a quad with an octet above 255, a `.local` file name
+  (`settings.local.json`), an scp-style `git@host:owner/repo` forge remote, and a CLI flag
+  (`--customer:`). `/home/<user>`, real IPv4 addresses, terminal `.local`/`.internal`/`.home.lab`
+  hosts, and any other `user@host:path` still flag. Each finding gives its pattern `kind`, `line`
+  and `column`, never the matched text.
 - Direct manual Markdown edits cannot be screened before the write. `privacy-check` and `doctor`
   detect them afterward.
 - A finding is a request for semantic review, not an instruction to delete the matched substring.

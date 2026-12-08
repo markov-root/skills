@@ -91,6 +91,10 @@
         "automation"
       ]
     },
+    "origin": {
+      "description": "Where the event came from (task 0037). Optional so historic events without the field remain valid; consumers read a missing origin as unknown.",
+      "enum": ["interactive", "test", "scheduled", "automation"]
+    },
     "task": {
       "type": "object",
       "required": ["class"],
@@ -251,6 +255,27 @@
       "type": "object",
       "required": ["outcome", "backend", "metrics", "evidence"],
       "properties": {
+        "envelope": {
+          "description": "Task 0064: codes-only summary of the last JSON envelope on stdout, recorded by run for a capability whose assets/cli.json declares feedback.envelope.",
+          "type": "object",
+          "required": ["found", "capture_truncated"],
+          "properties": {
+            "found": { "type": "boolean" },
+            "ok": { "type": ["boolean", "null"] },
+            "diagnostic_codes": {
+              "type": "array",
+              "maxItems": 32,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,63}$"
+              }
+            },
+            "codes_dropped": { "type": "integer", "minimum": 0 },
+            "complete": { "type": ["boolean", "null"] },
+            "capture_truncated": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
         "outcome": {
           "enum": ["success", "partial", "failure", "abandoned", "unknown"]
         },

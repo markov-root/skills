@@ -6,7 +6,7 @@ this seam without behavior changes as the later acceptance groups land.
 
 from __future__ import annotations
 
-import fcntl
+import errno
 import hashlib
 import json
 import os
@@ -14,6 +14,7 @@ import re
 import secrets
 import sys
 import tempfile
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,17 +27,21 @@ from .model import (
     QUALITATIVE_PRIVACY_SCANNER_VERSION,
     DispositionAuthority,
     FeedbackError,
+    NotFound,
     IntegrityConflict,
     ObservationAuthority,
     PromotionAuthorization,
     ReviewAuthority,
+    StoreUnwritable,
+    UnknownEventType,
     _canonical_json,
     _empty_managed_note_file,
     _entry_sha256,
     _parse_timestamp,
     _utc_now,
     _validate_event,
-    _validate_skill_name,
+    _skill_dirname,
+    _validate_skill_reference,
     _without_matches,
 )
 
@@ -45,11 +50,11 @@ __all__: tuple[str, ...] = ()
 HOME = Path(os.environ.get("HOME", str(Path.home())))
 
 
-def _default_feedback_home() -> Path:
-    """Use platform state for new installs without silently stranding legacy data."""
-    legacy = HOME / "Skills" / "exported-data" / "skill-feedback"
-    if legacy.exists():
-        return legacy
+def _legacy_feedback_home() -> Path:
+    return HOME / "Skills" / "exported-data" / "skill-feedback"
+
+
+def _platform_feedback_home() -> Path:
     if sys.platform == "win32":
         local = Path(os.environ.get("LOCALAPPDATA", HOME / "AppData" / "Local"))
         return local / "Skill Feedback"
@@ -59,14 +64,132 @@ def _default_feedback_home() -> Path:
     return state / "skill-feedback"
 
 
+def _default_feedback_home() -> Path:
+    """Use platform state for new installs without silently stranding legacy data."""
+    legacy = _legacy_feedback_home()
+    if legacy.exists():
+        return legacy
+    return _platform_feedback_home()
+
+
+def _feedback_home_source() -> str:
+    """Which rule chose FEEDBACK_HOME: override, legacy, or platform_default."""
+    if os.environ.get("SKILL_FEEDBACK_HOME"):
+        return "override"
+    if _legacy_feedback_home().exists():
+        return "legacy"
+    return "platform_default"
+
+
 FEEDBACK_HOME = Path(
     os.environ.get("SKILL_FEEDBACK_HOME", _default_feedback_home())
 ).expanduser()
 
+# ---- portable lock layer (task 0027) ------------------------------------------
+#
+# One lock abstraction with a conditionally imported backend: fcntl.flock on POSIX,
+# msvcrt.locking on Windows. Importing the package never fails for lack of either;
+# without a backend, exclusive (write) locks fail closed with an actionable error
+# and shared (read) locks degrade to the existing best-effort unlocked read.
+
+try:
+    import fcntl as _fcntl
+except ImportError:  # Windows, or a sandbox without fcntl
+    _fcntl = None
+_msvcrt = None
+if _fcntl is None:
+    try:
+        import msvcrt as _msvcrt
+    except ImportError:
+        _msvcrt = None
+
+LOCK_BACKEND = "fcntl" if _fcntl is not None else ("msvcrt" if _msvcrt else "none")
+#: Whether the backend offers a true shared (reader) lock. msvcrt.locking has no
+#: shared mode, so reads serialize on an exclusive lock there (reduced concurrency).
+SHARED_LOCKS = LOCK_BACKEND == "fcntl"
+#: Bounded wait for a contended msvcrt lock; fcntl.flock blocks like before.
+LOCK_TIMEOUT_SECONDS = 30.0
+
+_STORE_ERRNOS = frozenset({errno.EROFS, errno.EACCES, errno.EPERM})
+
+STORE_HINT = (
+    "set SKILL_FEEDBACK_HOME to a writable directory (for example one inside the "
+    "workspace) or grant write access to the feedback store"
+)
+
+
+def _store_unwritable(path: Path, exc: OSError) -> StoreUnwritable:
+    reason = exc.strerror or exc.__class__.__name__
+    return StoreUnwritable(
+        f"feedback store is not writable: {path} ({reason}); nothing was recorded. "
+        + STORE_HINT
+    )
+
+
+def _lock_acquire(handle, *, shared: bool) -> None:
+    if _fcntl is not None:
+        _fcntl.flock(handle.fileno(), _fcntl.LOCK_SH if shared else _fcntl.LOCK_EX)
+        return
+    if _msvcrt is not None:
+        # One-byte region at offset 0; no shared mode, so every lock is exclusive.
+        deadline = time.monotonic() + LOCK_TIMEOUT_SECONDS
+        while True:
+            handle.seek(0)
+            try:
+                _msvcrt.locking(handle.fileno(), _msvcrt.LK_NBLCK, 1)
+                return
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.05)
+    raise OSError(errno.ENOLCK, "no file-lock backend is available")
+
+
+def _lock_release(handle) -> None:
+    if _fcntl is not None:
+        _fcntl.flock(handle.fileno(), _fcntl.LOCK_UN)
+    elif _msvcrt is not None:
+        handle.seek(0)
+        _msvcrt.locking(handle.fileno(), _msvcrt.LK_UNLCK, 1)
+
+
+def _owned_by_caller(path: Path) -> bool:
+    geteuid = getattr(os, "geteuid", None)
+    if geteuid is None:
+        return True
+    try:
+        return path.stat().st_uid == geteuid()
+    except OSError:
+        return False
+
+
+def _restrict_mode(path: Path, mode: int) -> None:
+    """Tighten *path* to *mode* only when it differs and the caller owns it.
+
+    Never chmod a file or directory another user owns (a shared or sandbox-mounted
+    store): the attempt fails with EPERM and protects nothing (task 0027)."""
+    try:
+        current = path.stat().st_mode & 0o777
+    except OSError:
+        return
+    if current == mode or not _owned_by_caller(path):
+        return
+    try:
+        path.chmod(mode)
+    except OSError as exc:
+        if exc.errno in _STORE_ERRNOS:
+            raise _store_unwritable(path, exc) from exc
+        raise
+
 
 def _ensure_private_directory(path: Path) -> None:
-    path.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path.chmod(0o700)
+    try:
+        path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    except OSError as exc:
+        if exc.errno in _STORE_ERRNOS:
+            raise _store_unwritable(path, exc) from exc
+        raise
+    _restrict_mode(path, 0o700)
 
 
 @contextmanager
@@ -86,27 +209,83 @@ def _file_lock(path: Path, *, shared: bool = False, private: bool = False):
             return
         with handle:
             try:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_SH)
+                _lock_acquire(handle, shared=SHARED_LOCKS)
             except OSError:
                 yield
             else:
                 try:
                     yield
                 finally:
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                    _lock_release(handle)
         return
-    if private:
-        _ensure_private_directory(path.parent)
-    else:
-        path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a+", encoding="utf-8") as handle:
+    try:
         if private:
-            path.chmod(0o600)
-        fcntl.flock(handle.fileno(), fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
+            _ensure_private_directory(path.parent)
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        handle = path.open("a+", encoding="utf-8")
+    except OSError as exc:
+        if exc.errno in _STORE_ERRNOS:
+            raise _store_unwritable(path.parent, exc) from exc
+        raise
+    with handle:
+        if private:
+            _restrict_mode(path, 0o600)
+        try:
+            _lock_acquire(handle, shared=False)
+        except OSError as exc:
+            raise StoreUnwritable(
+                f"cannot acquire the feedback store lock {path} "
+                f"(backend {LOCK_BACKEND}): {exc.strerror or exc}; nothing was written"
+            ) from exc
         try:
             yield
         finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            _lock_release(handle)
+
+
+def lock_probe(home: Path | None = None) -> dict:
+    """Bounded, ephemeral writability + lock probe of the store (doctor, task 0027).
+
+    Creates one private probe file in the existing store, takes and releases an
+    exclusive lock, then a shared one, and removes it. Never writes an event or a
+    note and never creates the store directory itself."""
+    home = FEEDBACK_HOME if home is None else home
+    result = {
+        "backend": LOCK_BACKEND,
+        "shared_locks": SHARED_LOCKS,
+        "status": "not_tested",
+        "detail": None,
+        "cleanup": "not_needed",
+    }
+    if LOCK_BACKEND == "none":
+        result.update(status="blocked", detail="no file-lock backend is available")
+        return result
+    if not home.is_dir():
+        result["detail"] = "store does not exist yet; it is created on first write"
+        return result
+    try:
+        fd, raw = tempfile.mkstemp(prefix=".doctor-probe.", dir=home)
+    except OSError as exc:
+        result.update(status="blocked", detail=exc.strerror or str(exc))
+        return result
+    probe = Path(raw)
+    try:
+        with os.fdopen(fd, "a+", encoding="utf-8") as handle:
+            _lock_acquire(handle, shared=False)
+            _lock_release(handle)
+            _lock_acquire(handle, shared=SHARED_LOCKS)
+            _lock_release(handle)
+        result["status"] = "ok"
+    except OSError as exc:
+        result.update(status="blocked", detail=exc.strerror or str(exc))
+    finally:
+        try:
+            probe.unlink()
+            result["cleanup"] = "removed"
+        except OSError as exc:
+            result["cleanup"] = f"failed: {exc.strerror or exc}"
+    return result
 
 
 def _write_json_atomic(path: Path, value: dict, *, mode: int | None = None) -> None:
@@ -186,13 +365,54 @@ def _notes_lock_path() -> Path:
 
 
 def _note_outbox_dir(skill: str) -> Path:
+    # Plugin references (task 0069) hold their pending notes here too; the
+    # colon in the id maps to '--' in the filesystem directory name.
     return (
         FEEDBACK_HOME
         / "note-outbox"
-        / _validate_skill_name(skill)
+        / _skill_dirname(_validate_skill_reference(skill))
         / "docs"
         / "feedback"
     )
+
+
+def _last_invocation_path(skill: str) -> Path:
+    """Task 0038: the newest ``run`` invocation of *skill* (private, content-free)."""
+    return (
+        FEEDBACK_HOME
+        / "last-invocation"
+        / f"{_skill_dirname(_validate_skill_reference(skill))}.json"
+    )
+
+
+def _write_last_invocation(skill: str, record: dict) -> None:
+    """Atomically replace the skill's last-invocation pointer.
+
+    Readers see the old or the new record, never a torn one. It is deliberately
+    not fsynced (task 0034): the pointer is a convenience for ``--invocation
+    last`` and losing it on power loss only leaves a later note unlinked.
+    """
+    path = _last_invocation_path(skill)
+    _ensure_private_directory(path.parent)
+    fd, raw_temp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    temp = Path(raw_temp)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(record, handle, sort_keys=True)
+            handle.write("\n")
+        os.replace(temp, path)
+    finally:
+        if temp.exists():
+            temp.unlink()
+
+
+def _read_last_invocation(skill: str) -> dict | None:
+    """The skill's last-invocation record, or None when absent or unreadable."""
+    try:
+        record = json.loads(_last_invocation_path(skill).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return record if isinstance(record, dict) else None
 
 
 def _privacy_config_path() -> Path:
@@ -318,33 +538,173 @@ def _session_hash_key() -> bytes:
             raise FeedbackError(f"cannot read session hash key {path}: {exc}") from exc
         if len(key) != 32:
             raise FeedbackError(f"session hash key must be exactly 32 bytes: {path}")
-        path.chmod(0o600)
+        _restrict_mode(path, 0o600)
         return key
 
 
-def _append_event(event: dict) -> Path:
-    return EventLedger(_event_path()).append(event)
+def _ledger_has_event_id(path: Path, event_id: object) -> bool:
+    """Whether a ledger line already carries this top-level ``event_id``.
+
+    Appending is the hot path of every instrumented CLI call, so it must not parse and validate
+    the whole ledger (that grew linearly with every event ever recorded). A whitespace-tolerant
+    textual pre-filter selects candidate lines and only those are parsed, so an id that appears
+    nested inside another event never counts. Full-ledger validation stays with readers and
+    ``doctor``. Call with the ledger lock held."""
+    if not path.exists():
+        return False
+    needle = re.compile(r'"event_id"\s*:\s*' + re.escape(json.dumps(event_id)))
+    try:
+        with path.open(encoding="utf-8") as handle:
+            for line_number, line in enumerate(handle, start=1):
+                if not needle.search(line):
+                    continue
+                try:
+                    item = json.loads(line)
+                except json.JSONDecodeError as exc:
+                    raise FeedbackError(
+                        f"invalid event JSON at {path}:{line_number}: {exc}"
+                    ) from exc
+                if isinstance(item, dict) and item.get("event_id") == event_id:
+                    return True
+    except OSError as exc:
+        raise FeedbackError(f"cannot read event ledger {path}: {exc}") from exc
+    return False
 
 
-def _append_event_once(event: dict) -> tuple[Path, bool]:
+def _append_event(event: dict, *, fresh: bool = False, durable: bool = True) -> Path:
+    """Append one validated event.
+
+    ``fresh`` asserts the event_id derives from an id minted in this process (a
+    timestamped random ``_new_id``), so the duplicate scan of the whole ledger is
+    skipped. ``durable=False`` writes and flushes without ``fsync``: the line
+    survives the writer's own death (it is in the page cache) and becomes durable
+    with the next fsync of the ledger — task 0034 uses this for ``run``'s started
+    event, which the finished event's fsync then covers.
+    """
+    return EventLedger(_event_path()).append(
+        event, check_duplicate=not fresh, durable=durable
+    )
+
+
+def _append_fresh_events(events: list[dict]) -> Path:
+    """Append several validated, freshly minted events under one lock and one fsync.
+
+    Task 0059: a harness hook records a whole call (started + finished) in one
+    write. The events must carry ids minted in this process, so no duplicate scan.
+    """
+    for event in events:
+        _validate_event(event)
+    lines = "".join(
+        json.dumps(event, separators=(",", ":"), sort_keys=True) + "\n"
+        for event in events
+    )
+    path = _event_path()
+    with _file_lock(_event_lock_path(), private=True):
+        _ensure_private_directory(path.parent)
+        with path.open("a", encoding="utf-8") as handle:
+            _restrict_mode(path, 0o600)
+            handle.write(lines)
+            handle.flush()
+            os.fsync(handle.fileno())
+    return path
+
+
+def _append_event_once(event: dict, *, durable: bool = True) -> tuple[Path, bool]:
     """Append *event* unless its stable event_id is already present."""
     path = _event_path()
     line = json.dumps(event, separators=(",", ":"), sort_keys=True) + "\n"
     with _file_lock(_event_lock_path(), private=True):
-        events = _read_events_unlocked()
-        if any(item["event_id"] == event["event_id"] for item in events):
+        if _ledger_has_event_id(path, event["event_id"]):
             return path, False
         _ensure_private_directory(path.parent)
         with path.open("a", encoding="utf-8") as handle:
-            path.chmod(0o600)
+            _restrict_mode(path, 0o600)
             handle.write(line)
             handle.flush()
-            os.fsync(handle.fileno())
+            if durable:
+                os.fsync(handle.fileno())
     return path, True
 
 
-def _read_events_unlocked() -> list[dict]:
+def _scan_events_unlocked(path: Path, needle: str, predicate) -> list[dict]:
+    """Events whose line contains the JSON string *needle* and satisfy *predicate*.
+
+    A byte scan rejects non-matching lines before parsing, so a lookup by id costs one
+    read of the ledger rather than a full parse and validation.
+    """
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return []
+    encoded = json.dumps(needle).encode()
+    found = []
+    for line in data.splitlines():
+        if encoded not in line:
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and predicate(event):
+            found.append(event)
+    return found
+
+
+def _scan_events(needle: str, predicate) -> list[dict]:
     path = _event_path()
+    if not path.exists():
+        return []
+    with _file_lock(_event_lock_path(), shared=True, private=True):
+        return _scan_events_unlocked(path, needle, predicate)
+
+
+def _invocation_events_unlocked(path: Path, invocation_id: str) -> list[dict]:
+    """Events naming *invocation_id*."""
+    return _scan_events_unlocked(
+        path, invocation_id, lambda event: event.get("invocation_id") == invocation_id
+    )
+
+
+def _append_invocation_finish(
+    event: dict, *, require_started: bool
+) -> tuple[Path, dict | None]:
+    """Append a finish once per invocation; return the earlier finish instead if one exists.
+
+    The check and the append share the ledger lock, so concurrent finishes cannot both land.
+    """
+    path = _event_path()
+    invocation_id = event["invocation_id"]
+    line = json.dumps(event, separators=(",", ":"), sort_keys=True) + "\n"
+    with _file_lock(_event_lock_path(), private=True):
+        related = _invocation_events_unlocked(path, invocation_id)
+        for earlier in related:
+            if earlier.get("event_type") == "invocation.finished":
+                return path, earlier
+        if require_started and not any(
+            earlier.get("event_type") == "invocation.started" for earlier in related
+        ):
+            raise NotFound(
+                f"unknown invocation id {invocation_id!r}: no invocation.started event; "
+                "pass --allow-unknown to record a finish without a start"
+            )
+        _ensure_private_directory(path.parent)
+        with path.open("a", encoding="utf-8") as handle:
+            _restrict_mode(path, 0o600)
+            handle.write(line)
+            handle.flush()
+            os.fsync(handle.fileno())
+    return path, None
+
+
+def _parse_ledger(path: Path, *, keep_unknown: bool = False) -> list[dict]:
+    """Parse and validate the ledger at *path* (caller holds the lock).
+
+    Forward-compatible (task 0027): a well-formed event of a type a newer release
+    wrote is skipped, not fatal, so one new event type cannot make the whole ledger
+    unreadable. Rewriters pass ``keep_unknown=True`` so such events survive a
+    retention/delete/migration rewrite instead of being silently dropped; doctor
+    counts them via :func:`ledger_unknown_event_types`.
+    """
     if not path.exists():
         return []
     events = []
@@ -361,9 +721,18 @@ def _read_events_unlocked() -> list[dict]:
             raise FeedbackError(
                 f"invalid event JSON at {path}:{line_number}: {exc}"
             ) from exc
-        _validate_event(event)
+        try:
+            _validate_event(event, reading=True)
+        except UnknownEventType:
+            if keep_unknown:
+                events.append(event)
+            continue
         events.append(event)
     return events
+
+
+def _read_events_unlocked(*, keep_unknown: bool = False) -> list[dict]:
+    return _parse_ledger(_event_path(), keep_unknown=keep_unknown)
 
 
 def _read_events() -> list[dict]:
@@ -381,34 +750,20 @@ class EventLedger:
         self.lock_path = self.path.parent / ".events.lock"
 
     def _read_unlocked(self) -> list[dict]:
-        if not self.path.exists():
-            return []
-        events: list[dict] = []
-        try:
-            lines = self.path.read_text().splitlines()
-        except OSError as exc:
-            raise FeedbackError(f"cannot read event ledger {self.path}: {exc}") from exc
-        for line_number, line in enumerate(lines, start=1):
-            if not line.strip():
-                continue
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError as exc:
-                raise FeedbackError(
-                    f"invalid event JSON at {self.path}:{line_number}: {exc}"
-                ) from exc
-            _validate_event(event)
-            events.append(event)
-        return events
+        return _parse_ledger(self.path)
 
-    def append(self, event: dict) -> Path:
+    def append(
+        self, event: dict, *, check_duplicate: bool = True, durable: bool = True
+    ) -> Path:
         _validate_event(event)
         line = json.dumps(event, separators=(",", ":"), sort_keys=True) + "\n"
         with _file_lock(self.lock_path, private=True):
-            events = self._read_unlocked()
-            if any(item.get("event_id") == event.get("event_id") for item in events):
+            if check_duplicate and _ledger_has_event_id(
+                self.path, event.get("event_id")
+            ):
                 raise IntegrityConflict("event_id already exists in the ledger")
             if event.get("event_type") == "privacy.review.acknowledged":
+                events = self._read_unlocked()
                 nonce = (event.get("payload") or {}).get("capability_nonce")
                 if any(
                     item.get("event_type") == "privacy.review.acknowledged"
@@ -420,10 +775,11 @@ class EventLedger:
                     )
             _ensure_private_directory(self.path.parent)
             with self.path.open("a", encoding="utf-8") as handle:
-                self.path.chmod(0o600)
+                _restrict_mode(self.path, 0o600)
                 handle.write(line)
                 handle.flush()
-                os.fsync(handle.fileno())
+                if durable:
+                    os.fsync(handle.fileno())
         return self.path
 
 
@@ -513,6 +869,36 @@ class LedgerIndex:
         return self.observations.get(feedback_id, ())
 
 
+class LedgerIndexOnce:
+    """Read the ledger into a ``LedgerIndex`` at most once per command (task 0044).
+
+    Each read is still a single shared-lock snapshot (ADR 0017); the snapshot is
+    simply shared by every per-skill reconciliation in one read-only command
+    instead of being rebuilt per skill. A failed read is remembered and re-raised
+    to every caller, exactly as repeated reads would have failed.
+    """
+
+    def __init__(self, events: list[dict] | None = None) -> None:
+        """Optionally seed from events the caller already read and validated in full."""
+        self._loaded = events is not None
+        self._index: LedgerIndex | None = (
+            LedgerIndex.from_events(events) if events is not None else None
+        )
+        self._error: FeedbackError | OSError | None = None
+
+    def get(self) -> LedgerIndex:
+        if not self._loaded:
+            self._loaded = True
+            try:
+                self._index = LedgerIndex.read()
+            except (FeedbackError, OSError) as exc:
+                self._error = exc
+        if self._error is not None:
+            raise self._error
+        assert self._index is not None
+        return self._index
+
+
 def _write_events_unlocked(events: list[dict]) -> Path:
     _ensure_private_directory(FEEDBACK_HOME)
     path = _event_path()
@@ -528,7 +914,7 @@ def _write_events_unlocked(events: list[dict]) -> Path:
             os.fsync(handle.fileno())
         temp.chmod(0o600)
         os.replace(temp, path)
-        path.chmod(0o600)
+        _restrict_mode(path, 0o600)
         directory_fd = os.open(FEEDBACK_HOME, os.O_RDONLY)
         try:
             os.fsync(directory_fd)
@@ -660,134 +1046,6 @@ def _managed_note_records(
     return records, contents, unmanaged
 
 
-def _apply_delivery_plan(name: str, public: dict, transaction: dict) -> None:
-    if not public["ready"]:
-        raise FeedbackError(
-            public["blocked_reason"]
-            or "; ".join(public["conflicts"])
-            or f"delivery plan for {name} is not ready"
-        )
-    if not public["entries"]:
-        return
-
-    destination: Path = transaction["destination"]
-    destination.mkdir(parents=True, exist_ok=True)
-    source_contents: dict[Path, str] = dict(transaction["source_contents"])
-    outbox_records: dict[str, list[dict]] = transaction["outbox_records"]
-    copied_ids = {entry["id"] for entry in public["entries"]}
-
-    for entry in public["entries"]:
-        if entry["note_action"] != "copy":
-            continue
-        record = outbox_records[entry["id"]][0]
-        target = destination / record["filename"]
-        content = source_contents.get(target)
-        if content is None:
-            content = (
-                f"# Feedback — {name} — {target.stem}\n\n"
-                "<!-- Agent observations. Triage actionable problems and preserve "
-                "proven useful behavior. -->\n\n"
-            )
-        if content and not content.endswith("\n\n"):
-            content = content.rstrip() + "\n\n"
-        content += record["block"]
-        _write_text_atomic(target, content)
-        source_contents[target] = content
-
-    source_statuses = dict(transaction["source_statuses"])
-    for feedback_id in copied_ids:
-        pending_status = transaction["outbox_statuses"].get(feedback_id)
-        if pending_status is not None:
-            source_statuses[feedback_id] = pending_status
-    if source_statuses or transaction["source_status_path"].exists():
-        _write_json_atomic(transaction["source_status_path"], source_statuses)
-
-    delivered_at = _utc_now()
-    delivery_states = dict(transaction["delivery_states"])
-    for entry in public["entries"]:
-        delivery_states.setdefault(
-            entry["id"],
-            {
-                "from": f"note-outbox/{name}/docs/feedback/{entry['filename']}",
-                "to": f"docs/feedback/{entry['filename']}",
-                "entry_sha256": entry["entry_sha256"],
-                "note_sha256": entry["note_sha256"],
-                "delivered_at": delivered_at,
-            },
-        )
-    _write_json_atomic(transaction["delivery_path"], delivery_states)
-
-    verified_records, _, _ = _managed_note_records(destination)
-    verified_statuses = _read_object_sidecar(
-        transaction["source_status_path"], "feedback status"
-    )
-    verified_deliveries = _read_delivery_sidecar(transaction["delivery_path"])
-    for entry in public["entries"]:
-        records = verified_records.get(entry["id"], [])
-        if (
-            len(records) != 1
-            or records[0]["entry_sha256"] != entry["entry_sha256"]
-            or verified_deliveries.get(entry["id"], {}).get("entry_sha256")
-            != entry["entry_sha256"]
-        ):
-            raise FeedbackError(
-                f"destination verification failed for {entry['id']}; "
-                "the outbox was retained"
-            )
-        pending_status = transaction["outbox_statuses"].get(entry["id"])
-        if (
-            pending_status is not None
-            and verified_statuses.get(entry["id"]) != pending_status
-        ):
-            raise FeedbackError(
-                f"destination disposition verification failed for {entry['id']}; "
-                "the outbox was retained"
-            )
-
-    # Prune only after every destination artifact is durable and re-read. The
-    # exact original file check protects against an uncooperative/manual writer
-    # that does not honor Feedback's portfolio lock.
-    records_by_path: dict[Path, list[dict]] = {}
-    for feedback_id in copied_ids:
-        record = outbox_records[feedback_id][0]
-        records_by_path.setdefault(record["path"], []).append(record)
-    for path, records in records_by_path.items():
-        original = transaction["outbox_contents"][path]
-        try:
-            current = path.read_text()
-        except OSError as exc:
-            raise FeedbackError(
-                f"cannot verify outbox ownership for {path}: {exc}"
-            ) from exc
-        if current != original:
-            raise FeedbackError(
-                f"outbox changed during delivery: {path}; destination is durable "
-                "but the outbox was retained"
-            )
-        updated = original
-        for record in sorted(records, key=lambda item: item["start"], reverse=True):
-            updated = updated[: record["start"]] + updated[record["end"] :]
-        _write_text_atomic(path, updated)
-
-    outbox_statuses = dict(transaction["outbox_statuses"])
-    for feedback_id in copied_ids:
-        outbox_statuses.pop(feedback_id, None)
-    if outbox_statuses or transaction["outbox_status_path"].exists():
-        _write_json_atomic(
-            transaction["outbox_status_path"], outbox_statuses, mode=0o600
-        )
-
-
-def _ledger_head(path: Path) -> str:
-    """Content fingerprint of the append-only ledger (stable iff no write)."""
-    try:
-        return (
-            "" if not path.is_file() else hashlib.sha256(path.read_bytes()).hexdigest()
-        )
-    except OSError as exc:
-        raise FeedbackError(f"cannot read event ledger {path}: {exc}") from exc
-
-
 def _require_authoritative_review(
     authorization: PromotionAuthorization, ledger_path: Path
 ) -> None:
@@ -848,7 +1106,8 @@ def _promote_record(authorization: PromotionAuthorization, source_text: str) -> 
             )
         if not content.endswith("\n\n"):
             content = content.rstrip() + "\n\n"
-        content += authorization.block
+        # Task 0070: the delivered file ends with exactly one newline.
+        content += authorization.block.rstrip("\n") + "\n"
         _write_text_atomic(target, content)
 
     dst_status_path = Path(authorization.destination_status_path)

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://home.lab/schemas/skill-feedback/cli-envelope-v1.json",
+  "title": "Skill Feedback CLI JSON envelope v1",
+  "description": "Every --json output carries these keys beside the command's own payload keys. The envelope is additive: payload keys stay at the top level so readers written before envelope v1 keep working.",
+  "type": "object",
+  "required": ["cli", "envelope_version", "ok", "command", "exit_code", "diagnostics", "next"],
+  "properties": {
+    "cli": {"const": "skill-feedback"},
+    "envelope_version": {"const": 1},
+    "ok": {"type": "boolean"},
+    "command": {"type": "string"},
+    "exit_code": {"type": "integer"},
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["code", "message"],
+        "properties": {
+          "code": {"type": "string"},
+          "severity": {"enum": ["error", "warning", "info"]},
+          "message": {"type": "string"},
+          "candidates": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "next": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": true
+}

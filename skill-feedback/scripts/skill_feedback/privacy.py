@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import re
@@ -10,6 +11,7 @@ from datetime import datetime, timezone
 from .model import (
     FeedbackError,
     PrivacyReviewRequest,
+    PrivacyReviewRequired,
     QUALITATIVE_PRIVACY_SCANNER_VERSION,
     _new_id,
     _validate_event,
@@ -50,32 +52,40 @@ SENSITIVE_CONTENT_PATTERNS = (
         "unix-user-home",
         re.compile(r"(?<![\w/])/(?:home|Users)/[^/\s`\"']+"),
     ),
-    (
-        "tilde-home-path",
-        re.compile(r"(?<![\w])~/(?:[^/\s`\"']+/?)"),
-    ),
+    # No tilde pattern (task 0048): a bare ``~/`` names no account, and on the real
+    # note corpus every ``~name/`` was an OpenRouter model alias (``~openai/gpt``),
+    # not a home directory. Expanded homes are caught by unix-user-home.
     (
         "windows-user-home",
         re.compile(r"(?i)\b[A-Z]:\\Users\\[^\\\s`\"']+"),
     ),
     (
+        # Octets 0-255 only; a version-labelled quad is screened out in _scan_text.
         "ip-address",
-        re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])"),
-    ),
-    (
-        "private-hostname",
         re.compile(
-            r"(?i)\b(?:[a-z0-9-]+\.)+(?:home\.lab|internal|local)(?::\d{1,5})?\b"
+            r"(?<![\w.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}"
+            r"(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\w.])"
         ),
     ),
     (
-        "ssh-user-host",
-        re.compile(r"(?i)(?<![\w.-])[\w.-]+@[\w.-]+:[^\s`\"']+"),
+        # A terminal private name only: ``settings.local.json`` is a file name.
+        "private-hostname",
+        re.compile(
+            r"(?i)\b(?:[a-z0-9-]+\.)+(?:home\.lab|internal|local)(?::\d{1,5})?\b"
+            r"(?!\.\w)"
+        ),
     ),
     (
+        # ``git@host:owner/repo`` is a forge service account, as public as a repo
+        # URL; any other user@host:path still names an account (task 0048).
+        "ssh-user-host",
+        re.compile(r"(?i)(?<![\w.-])(?!git@)[\w.-]+@[\w.-]+:[^\s`\"']+"),
+    ),
+    (
+        # A ``--customer:`` CLI flag is not a labelled value (task 0048).
         "labeled-contact-or-person",
         re.compile(
-            r"(?i)\b(?:full\s+name|person|patient|client|customer|employee|"
+            r"(?i)(?<![\w-])(?:full\s+name|person|patient|client|customer|employee|"
             r"phone|mobile|telephone|street\s+address|postal\s+address|passport|"
             r"national\s+id|social\s+security)\s*[:=]\s*\S+"
         ),
@@ -98,16 +108,116 @@ def _iter_string_fields(value: object, path: str = "$"):
             yield from _iter_string_fields(item, f"{path}[{index}]")
 
 
+def _scoped(pattern: re.Pattern) -> str:
+    """Rewrite a leading global ``(?i)`` as a scoped group so patterns can be joined."""
+    source = pattern.pattern
+    if source.startswith("(?i)"):
+        return f"(?i:{source[4:]})"
+    return f"(?:{source})"
+
+
+# One alternation answers "does any secret pattern match?" in a single pass; the
+# per-kind patterns above remain the authority for which kind matched.
+_ANY_SECRET = re.compile("|".join(_scoped(pattern) for _, pattern in SECRET_PATTERNS))
+
+
+# Every SECRET_PATTERNS alternative contains one of these literals (compared
+# lower-case). Keep this list in step with SECRET_PATTERNS; a privacy test
+# asserts each pattern's own fixture passes the keyword gate.
+_SECRET_KEYWORDS = (
+    "private key-----",
+    "bearer",
+    "eyj",
+    "sk-",
+    "ghp_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "ghr_",
+    "github_pat_",
+    "akia",
+    "asia",
+    "aiza",
+    "api",
+    "access",
+    "auth",
+    "password",
+    "passwd",
+    "pwd",
+    "secret",
+)
+
+
+def _has_secret_string(value: object) -> bool:
+    """Path-free pre-check: most events hold no secret, so skip building paths.
+
+    A keyword gate, not a regex: Python's ``re`` cannot skip ahead on a pattern
+    that starts with ``\\b``, so eight searches per string field dominated doctor.
+    Any secret match needs one of _SECRET_KEYWORDS in ASCII text; non-ASCII text
+    (where ``(?i)`` also folds letters such as U+017F to ASCII) always takes the
+    exact per-field walk. False positives only cost that walk.
+    """
+    leaves: list[str] = []
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            leaves.append(item)
+        elif isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    text = "\x00".join(leaves)
+    if not text.isascii():
+        return True
+    lowered = text.lower()
+    return any(keyword in lowered for keyword in _SECRET_KEYWORDS)
+
+
 def _likely_secret_fields(value: object) -> list[str]:
+    if not _has_secret_string(value):
+        return []
     findings = []
     for path, text in _iter_string_fields(value):
-        if any(pattern.search(text) for _, pattern in SECRET_PATTERNS):
+        if _ANY_SECRET.search(text):
             findings.append(path)
     return sorted(set(findings))
 
 
 def _text_privacy_findings(text: str) -> list[dict]:
-    """Return content-free privacy findings for a qualitative text value."""
+    """Return content-free privacy findings for a qualitative text value.
+
+    Each finding names the pattern (``kind``), its ``severity``, and where it
+    starts: 1-based ``line`` and ``column``. The matched text is never included.
+    """
+    return [dict(finding) for finding in _scan_text(text)]
+
+
+_VERSION_LABEL = re.compile(r"(?i)\b(?:version|ver|release|rev|v)\.?\s*$")
+
+
+def _skip_match(kind: str, text: str, match: re.Match) -> bool:
+    """Context screens a single regex cannot express (task 0048)."""
+    if kind == "ip-address":
+        # "version 1.2.3.4" / "v. 10.0.0.1" label a version, not an address.
+        return bool(
+            _VERSION_LABEL.search(text, max(0, match.start() - 12), match.start())
+        )
+    if kind == "email-address":
+        # ``git@github.com:owner/repo`` is an scp-style forge remote.
+        return match.group().lower().startswith("git@") and text.startswith(
+            ":", match.end()
+        )
+    return False
+
+
+@functools.lru_cache(maxsize=8192)
+def _scan_text(text: str) -> tuple[tuple[tuple[str, object], ...], ...]:
+    """Scan once per distinct text per process (task 0044).
+
+    A read-only command rescans the same note body several times (parse, reconcile,
+    audit); the scan is pure, so cache it and hand callers fresh dicts.
+    """
     findings = []
     seen = set()
     for severity, patterns in (
@@ -117,36 +227,58 @@ def _text_privacy_findings(text: str) -> list[dict]:
         for kind, pattern in patterns:
             for match in pattern.finditer(text):
                 key = (severity, kind, match.start())
-                if key in seen:
+                if key in seen or _skip_match(kind, text, match):
                     continue
                 seen.add(key)
+                line_start = text.rfind("\n", 0, match.start()) + 1
                 findings.append(
                     {
                         "severity": severity,
                         "kind": kind,
                         "line": text.count("\n", 0, match.start()) + 1,
+                        "column": match.start() - line_start + 1,
                     }
                 )
-    return sorted(
-        findings,
-        key=lambda item: (item["line"], item["severity"], item["kind"]),
+    return tuple(
+        tuple(item.items())
+        for item in sorted(
+            findings,
+            key=lambda item: (
+                item["line"],
+                item["severity"],
+                item["kind"],
+                item["column"],
+            ),
+        )
     )
 
 
 def _privacy_finding_summary(findings: list[dict]) -> str:
-    grouped: dict[str, set[int]] = {}
+    grouped: dict[str, set[tuple[int, int]]] = {}
     for finding in findings:
-        grouped.setdefault(finding["kind"], set()).add(finding["line"])
+        grouped.setdefault(finding["kind"], set()).add(
+            (finding["line"], finding.get("column", 1))
+        )
     return ", ".join(
-        f"{kind} at line(s) {','.join(str(line) for line in sorted(lines))}"
-        for kind, lines in sorted(grouped.items())
+        f"{kind} at line:column "
+        + ", ".join(f"{line}:{column}" for line, column in sorted(places))
+        for kind, places in sorted(grouped.items())
     )
 
 
 def _privacy_findings_sha256(findings: list[dict]) -> str:
+    # Hash the v1 finding shape (severity, kind, line in v1 order). The column
+    # added by task 0048 is presentational, so existing review bindings stay valid.
+    legacy = sorted(
+        (
+            {"severity": item["severity"], "kind": item["kind"], "line": item["line"]}
+            for item in findings
+        ),
+        key=lambda item: (item["line"], item["severity"], item["kind"]),
+    )
     canonical = {
         "scanner_version": QUALITATIVE_PRIVACY_SCANNER_VERSION,
-        "findings": findings,
+        "findings": legacy,
     }
     return hashlib.sha256(
         json.dumps(canonical, separators=(",", ":"), sort_keys=True).encode()
@@ -278,13 +410,13 @@ def _enforce_qualitative_privacy(
     findings = _text_privacy_findings(text)
     blocked = [item for item in findings if item["severity"] == "block"]
     if blocked:
-        raise FeedbackError(
+        raise PrivacyReviewRequired(
             f"likely secret detected in {label}: {_privacy_finding_summary(blocked)}; "
             "remove or redact it before recording"
         )
     review = [item for item in findings if item["severity"] == "review"]
     if review and not reviewed:
-        raise FeedbackError(
+        raise PrivacyReviewRequired(
             f"privacy review required for {label}: "
             f"{_privacy_finding_summary(review)}; remove/generalize it or rerun with "
             "--privacy-reviewed after confirming the content is appropriate to store"

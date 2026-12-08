@@ -36,6 +36,18 @@ class MetadataView:
     delivery_conflict: bool
     entry_sha256: str
     note_sha256: str
+    # Task 0036/0041 follow-through metadata: the linked task reference (normalised),
+    # that task's own frontmatter status, and whether the note was acted upon.
+    task: str | None = None
+    task_status: str | None = None
+    acted_upon: bool = False
+    # Task 0067: the release the note was recorded against, which copy it was
+    # read from, an older separate installed copy, and the recording body.
+    skill_version: str | None = None
+    artifact_copy: str | None = None
+    installed_version: str | None = None
+    installed_stale: bool | None = None
+    recorder: dict | None = None
 
     def to_dict(self) -> dict:
         """Return the only supported public serialization shape."""
@@ -62,6 +74,16 @@ class MetadataView:
             "delivery_conflict": self.delivery_conflict,
             "entry_sha256": self.entry_sha256,
             "note_sha256": self.note_sha256,
+            "task": self.task,
+            "task_status": self.task_status,
+            "acted_upon": self.acted_upon,
+            "skill_version": self.skill_version,
+            "artifact_copy": self.artifact_copy,
+            "installed_version": self.installed_version,
+            "installed_stale": self.installed_stale,
+            "recorder": dict(self.recorder)
+            if self.recorder
+            else {"harness": None, "model": None, "sandbox": None},
         }
 
 
@@ -199,7 +221,9 @@ class PrivacyReviewRequest:
     scanner_version: int
 
 
-KINDS = ("wish", "friction", "bug", "praise", "idea")
+# ``preserve`` and ``rating`` are the ADR 0023 structured kinds; ``praise`` stays readable
+# and recordable as the legacy unstructured positive kind.
+KINDS = ("wish", "friction", "bug", "praise", "idea", "preserve", "rating")
 
 STATUSES = (
     "open",
@@ -222,12 +246,13 @@ LEGAL_TRANSITIONS = {
         "fix_candidate",
         "resolved",
         "preserve",
+        "observed",  # task 0068: real, no action now; reopen on recurrence
         "declined",
         "duplicate",
     },
     "planned": {"fix_candidate"},
     "fix_candidate": {"resolved"},
-    "observed": {"preserve"},
+    "observed": {"preserve", "open"},
     "resolved": {"open"},  # reopen (lifecycle); driven by the reopen command
     "preserve": set(),
     "declined": set(),
@@ -286,6 +311,15 @@ SOURCES = (
     "agent_judgment",
     "automation",
 )
+
+#: Task 0070: accepted spellings recorded as their canonical source tier.
+SOURCE_ALIASES = {"agent": "agent_judgment"}
+
+
+def canonical_source(value: str) -> str:
+    """Map a source alias (``agent``) to its canonical tier; others pass through."""
+    return SOURCE_ALIASES.get(value, value)
+
 
 IMPACTS = ("low", "medium", "high", "unknown")
 
@@ -403,16 +437,64 @@ AUTOMATIC_COLLECTION_MODES = ("off", "manifest_opt_in")
 WRAPPER_SCHEMA_VERSION = 1
 
 WRAPPER_MARKER = "# skill-feedback-managed-wrapper: v1"
+# A hand-written boundary that itself routes every call through `skill-feedback run` (for
+# example a router whose feature depends on the arguments). Counted as instrumented by coverage,
+# but never treated as a generated adapter, so `wrapper --apply` will not reconcile it.
+SELF_INSTRUMENTED_MARKER = "# skill-feedback-self-instrumented: v1"
 
 SKILL_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+# Non-skill capability ids (task 0058). Mirrors hooks.CAPABILITY_KINDS/PATTERN;
+# hooks may not import model under the locked import DAG, so the two are kept equal
+# by test_features.
+CAPABILITY_KINDS = ("mcp", "cli", "tool", "plugin")
+CAPABILITY_NAME_PART = re.compile(r"^[a-z0-9][a-z0-9.-]{0,63}$")
 
 
 class FeedbackError(RuntimeError):
-    pass
+    """Base CLI error; ``code`` and ``exit_code`` feed the JSON envelope and exit table."""
+
+    code = "error"
+    exit_code = 1
+
+
+class UsageError(FeedbackError):
+    code = "usage"
+    exit_code = 2
+
+
+class NotFound(FeedbackError):
+    """An unknown skill, feedback id, invocation id, decision id, or pilot id."""
+
+    code = "not_found"
+    exit_code = 3
+
+
+class PrivacyReviewRequired(FeedbackError):
+    """Qualitative content was held by the privacy screen; nothing was written."""
+
+    code = "privacy_review_required"
+    exit_code = 4
 
 
 class IntegrityConflict(FeedbackError):
     """Raised when an append would violate ledger authority invariants."""
+
+    code = "integrity_conflict"
+    exit_code = 5
+
+
+class StoreUnwritable(FeedbackError):
+    """The private feedback store cannot be written (read-only filesystem, sandbox,
+    or permissions); nothing was recorded (task 0027)."""
+
+    code = "store_unwritable"
+
+
+class UnknownEventType(FeedbackError):
+    """A well-formed ledger event of a type this release does not know (written by a
+    newer release). Readers skip and count it instead of failing (task 0027)."""
+
+    code = "unknown_event_type"
 
 
 class DeliveryBlocked(IntegrityConflict):
@@ -444,9 +526,67 @@ def _validate_skill_name(name: str) -> str:
     return name
 
 
+def _validate_skill_reference(name: str) -> str:
+    """Validate a skill id that may name a plugin skill.
+
+    A plain skill name follows :data:`SKILL_NAME_PATTERN`. A plugin reference
+    (task 0069) is ``plugin:name`` — or Claude Code's ``pluginname:skill``
+    form — where *each* colon-separated part follows the same 64-character
+    lowercase rule. More than one colon is invalid. A capability id (task 0058)
+    is ``mcp:``/``cli:``/``tool:``/``plugin:`` followed by a part that may also
+    contain dots (``plugin:docent.docent``), matching ``hooks.CAPABILITY_PATTERN``.
+    """
+    parts = name.split(":")
+    if (
+        len(parts) == 2
+        and parts[0] in CAPABILITY_KINDS
+        and CAPABILITY_NAME_PART.fullmatch(parts[1])
+    ):
+        return name
+    if len(parts) > 2:
+        raise FeedbackError(
+            "skill id must be a name or a single 'plugin:name' reference; "
+            "each part only lowercase letters, digits, and hyphens "
+            "(maximum 64 characters)"
+        )
+    for part in parts:
+        if not SKILL_NAME_PATTERN.fullmatch(part):
+            raise FeedbackError(
+                "skill name must contain only lowercase letters, digits, and hyphens "
+                "(maximum 64 characters); plugin references use 'plugin:name' with "
+                "each part following the same rule"
+            )
+    return name
+
+
+def _is_plugin_reference(name: str) -> bool:
+    """True when *name* is a ``plugin:name`` (or ``pluginname:skill``) id."""
+    return ":" in name
+
+
+def _skill_dirname(name: str) -> str:
+    """Filesystem directory name for a skill id; ``:`` maps to ``--`` (task 0069)."""
+    return name.replace(":", "--")
+
+
 def _now() -> datetime:
-    # Real process on the VM — wall clock is fine and wanted for dated files.
+    """Naive local wall-clock time, only for human-facing note text.
+
+    Note headers (``HH:MM``), note headings and dated note filenames stay local so
+    they match the reader's day. Every machine timestamp (events, sidecar
+    ``updated``, receipt ``observed_at``, ids) uses :func:`_utc_now_dt`.
+    """
     return datetime.now()
+
+
+def _utc_now_dt() -> datetime:
+    """Timezone-aware UTC now, for machine timestamps."""
+    return datetime.now(timezone.utc)
+
+
+def _utc_stamp() -> str:
+    """UTC now as ``YYYY-MM-DDTHH:MM:SSZ`` (second precision)."""
+    return _utc_now_dt().strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _utc_now() -> str:
@@ -458,12 +598,33 @@ def _new_id(prefix: str) -> str:
     return f"{prefix}-{stamp}-{uuid.uuid4().hex[:8]}"
 
 
-def _validate_event(event: dict) -> None:
-    """Validate invariants not delegated to a heavyweight JSON Schema runtime."""
+def _validate_event(event: dict, *, reading: bool = False) -> None:
+    """Validate invariants not delegated to a heavyweight JSON Schema runtime.
+
+    ``reading=True`` is the forward-compatible read side (task 0027): an event type
+    this release does not know raises :class:`UnknownEventType` once its common
+    envelope is well formed, so readers can skip and count it, and a privacy review
+    stamped by an older or newer scanner version is accepted as a (stale) review
+    rather than making the whole ledger unreadable. Writes keep the strict checks.
+    """
     if event.get("schema_version") != EVENT_SCHEMA_VERSION:
         raise FeedbackError("event schema_version must be 2")
     if event.get("event_type") not in EVENT_TYPES:
-        raise FeedbackError(f"unsupported event type {event.get('event_type')!r}")
+        if not reading:
+            raise FeedbackError(f"unsupported event type {event.get('event_type')!r}")
+        if not isinstance(event.get("event_type"), str) or not event["event_type"]:
+            raise FeedbackError("event event_type must be a non-empty string")
+        if not event.get("event_id") or not isinstance(event.get("occurred_at"), str):
+            raise FeedbackError("event_id and occurred_at are required")
+        _parse_timestamp(event["occurred_at"], "event occurred_at")
+        if not (event.get("skill") or {}).get("name"):
+            raise FeedbackError("event skill.name is required")
+        if not isinstance(event.get("payload"), dict):
+            raise FeedbackError("event payload must be an object")
+        privacy = event.get("privacy")
+        if not isinstance(privacy, dict) or privacy.get("content_included") is not False:
+            raise FeedbackError("event privacy.content_included must be false")
+        raise UnknownEventType(f"unknown event type {event['event_type']!r}")
     if not event.get("event_id") or not event.get("occurred_at"):
         raise FeedbackError("event_id and occurred_at are required")
     if not isinstance(event["occurred_at"], str):
@@ -840,7 +1001,19 @@ def _validate_event(event: dict) -> None:
         for field in ("entry_sha256", "findings_sha256"):
             if not re.fullmatch(r"[0-9a-f]{64}", str(payload[field])):
                 raise FeedbackError(f"privacy.review.acknowledged {field} is invalid")
-        if payload["scanner_version"] != QUALITATIVE_PRIVACY_SCANNER_VERSION:
+        scanner_version = payload["scanner_version"]
+        if reading:
+            # Any positive scanner version is readable; readers compare it with
+            # the current version, so another version is simply a stale review.
+            if (
+                not isinstance(scanner_version, int)
+                or isinstance(scanner_version, bool)
+                or scanner_version < 1
+            ):
+                raise FeedbackError(
+                    "privacy.review.acknowledged scanner_version is invalid"
+                )
+        elif scanner_version != QUALITATIVE_PRIVACY_SCANNER_VERSION:
             raise FeedbackError(
                 "privacy.review.acknowledged scanner_version is invalid"
             )
@@ -903,7 +1076,8 @@ def _parse_timestamp(value: str, label: str) -> datetime:
 
 
 def _default_signal(kind: str) -> str:
-    if kind == "praise":
+    # A rating's signal follows its level; callers pass it explicitly.
+    if kind in ("praise", "preserve"):
         return "positive"
     if kind in ("friction", "bug"):
         return "negative"
@@ -911,7 +1085,8 @@ def _default_signal(kind: str) -> str:
 
 
 def _default_status(kind: str) -> str:
-    return "observed" if kind == "praise" else "open"
+    # A preserve note stays open until a verified guard moves it to preserve.
+    return "observed" if kind in ("praise", "rating") else "open"
 
 
 def _safe_header_value(name: str, value: str | None) -> str | None:
