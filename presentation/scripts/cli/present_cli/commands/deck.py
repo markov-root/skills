@@ -17,7 +17,17 @@ from typing import Any
 import yaml
 from jsonschema import Draft202012Validator
 
-from .. import SKILL_ROOT, annotate, datasnap, formats, library, schemas, store
+from .. import (
+    SKILL_ROOT,
+    annotate,
+    customs,
+    datasnap,
+    formats,
+    library,
+    schemas,
+    slidesyaml,
+    store,
+)
 from ..console import Effects, Result, leaf
 from ..context import Repo, require_artifact, require_repo
 from . import script as script_cmd
@@ -66,7 +76,7 @@ def resolve_script(art: Path, selector: str) -> tuple[Path, str] | None:
             "pin_unresolved",
             f"deck.yaml pins script {selector!r} but this module has no "
             "script artifact.",
-            next="set script: none, or present script new <talk>/<module>",
+            next="present script new <talk>/<module>",
         )
     if selector == "latest":
         v = store.latest(sart)
@@ -219,6 +229,34 @@ def _configure_build(p):
         help="with --dry-run: keep the preview (pptx, PDF, contact sheet and full-size page "
         "PNGs) in this folder, outside the repository",
     )
+    p.add_argument(
+        "--only",
+        metavar="ID[,ID…]",
+        help="with --dry-run: build only these slides (ids, or group:<name> for a custom "
+        "group); section kickers and the n / N counter stay as in the full deck",
+    )
+
+
+def page_table(slides: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every built page as {page, id, step, of, build}: page 1-based in the built deck, `build`
+    the human `n/N` of that slide's builds (F5)."""
+    per: dict[str, int] = {}
+    for s in slides:
+        per[s["id"]] = per.get(s["id"], 0) + 1
+    rows = []
+    for i, s in enumerate(slides, 1):
+        n = per[s["id"]]
+        rows.append({"page": i, "id": s["id"], "step": s["step"], "of": n, "build": f"{s['step']}/{n}"})
+        if s.get("sources"):  # custom modules' declared sources (task 0030) stay in slides.json
+            rows[-1]["sources"] = s["sources"]
+    return rows
+
+
+def page_table_text(rows: list[dict[str, Any]]) -> str:
+    w = max([len(r["id"]) for r in rows] + [8])
+    lines = [f"{'page':>4}  {'slide id':<{w}}  build"]
+    lines += [f"{r['page']:>4}  {r['id']:<{w}}  {r['build']}" for r in rows]
+    return "\n".join(lines) + "\n"
 
 
 def _render(staged: Path, res: Result, keep_pages: bool = False) -> list[str]:
@@ -273,6 +311,16 @@ def deck_build(ns, res: Result) -> Result:
             "every version needs --note (it becomes the CHANGELOG line).",
             repairable=True,
         )
+    only = [x.strip() for x in (ns.only or "").split(",") if x.strip()]
+    if ns.only is not None and not only:
+        return res.error("usage", "--only needs at least one slide id.", repairable=True)
+    if only and not ns.dry_run:
+        return res.error(
+            "usage",
+            "--only previews part of a deck and needs --dry-run (a version is always the whole deck).",
+            repairable=True,
+            next=f"present deck build {ns.ref} --dry-run --only {','.join(only)} --out <dir>",
+        )
     if ns.out is not None:
         out_dir = ns.out.resolve()
         if not ns.dry_run:
@@ -297,6 +345,11 @@ def deck_build(ns, res: Result) -> Result:
                 repairable=True,
                 next=f"present deck new {repo.rel(art.parent)}",
             )
+        if build_kind == "slides.yaml":  # F1: name the file, line and slide before any worker starts
+            try:
+                slidesyaml.load(entry, repo.rel(entry))
+            except slidesyaml.SlidesYamlError as exc:
+                return res.error("slides_yaml_invalid", exc.message, repairable=True)
         script_pin = resolve_script(art, m["script"])
         notes = notes_from(*script_pin) if script_pin else {}
         uses, lib_pins, lib_retired = library.resolve_deck(
@@ -378,6 +431,9 @@ def deck_build(ns, res: Result) -> Result:
             "visuals": visual_dirs,
             "library": uses,
             "datasets": data_map,
+            "only": only,
+            "scale": m.get("scale", "standard"),
+            "parts": m.get("parts"),
         }
         (staged / "job.json").write_text(json.dumps(job))
         try:
@@ -399,23 +455,37 @@ def deck_build(ns, res: Result) -> Result:
                 next=None if problems else exc.detail[-300:] or None,
             )
         (staged / "job.json").unlink()
-        (staged / "slides.json").write_text(
-            json.dumps(built["slides"], indent=2) + "\n"
-        )
+        table = page_table(built["slides"])
+        (staged / "slides.json").write_text(json.dumps(table, indent=2) + "\n")
         rendered = _render(staged, res, keep_pages=bool(ns.dry_run and ns.out))
+        if ns.dry_run and ns.out:  # F5: which page is which slide, beside the page PNGs
+            (staged / "pages").mkdir(exist_ok=True)
+            (staged / "pages" / "manifest.json").write_text(
+                json.dumps({"total_pages": built.get("total_pages", len(table)), "pages": table}, indent=2) + "\n"
+            )
+            (staged / "pages" / "manifest.txt").write_text(page_table_text(table))
         ids = list(dict.fromkeys(p["id"] for p in built["slides"]))
         res.data = {
             "artifact": repo.rel(art),
             "dry_run": ns.dry_run,
             "slides": len(built["slides"]),
+            "only": only,
+            "total_pages": built.get("total_pages", len(built["slides"])),
             "ids": ids,
+            "pages": table,
             "pins": pins,
             "versions": built["versions"],
             "rendered": bool(rendered),
             "custom": built["custom"],
+            "images": [repo.rel(Path(i)) if repo.root.resolve() in Path(i).parents else i for i in built.get("images", [])],
             "data": built["data"],
             "datasets": data_recs,
         }
+        for n_ in built.get("notes", [])[:20]:
+            res.warn(
+                "title_wraps" if "title wraps" in n_ else "encoding_mixed" if "encoding_mixed" in n_ else "footer_wraps" if "footer wraps" in n_.lower() else "build_note",
+                n_,
+            )
         for o in built.get("overruns", [])[:20]:
             res.warn(
                 "content_into_footer_clearance",
@@ -435,7 +505,8 @@ def deck_build(ns, res: Result) -> Result:
                 shutil.copytree(staged, out_dir, dirs_exist_ok=True)
                 res.data["preview"] = str(out_dir)
                 res.text.append(
-                    f"dry run: {len(built['slides'])} slides built; preview in {out_dir} "
+                    f"dry run: {len(built['slides'])} of {built.get('total_pages', len(built['slides']))} "
+                    f"slides built; preview in {out_dir} "
                     "(nothing written in the repository)"
                 )
                 return res
@@ -466,7 +537,7 @@ def deck_build(ns, res: Result) -> Result:
                 pins=pins,
                 tools=tools,
                 standard=repo.standard,
-                extra_inputs=[art / "deck.yaml"],
+                extra_inputs=[art / "deck.yaml"] + _outside_images(repo, art, built),
                 datasets=data_recs,
             )
         except store.StoreError as exc:
@@ -485,6 +556,18 @@ def deck_build(ns, res: Result) -> Result:
 
 
 # --------------------------------------------------------------------------- import
+
+
+def _outside_images(repo: Repo, art: Path, built: dict[str, Any]) -> list[Path]:
+    """Pictures a custom module placed from inside the repository but outside this deck's src/
+    (src/ files are receipt inputs already); they join the receipt (task 0029)."""
+    srcdir = (art / "src").resolve()
+    out = []
+    for i in built.get("images", []):
+        p = Path(i)
+        if repo.root.resolve() in p.parents and srcdir not in p.parents and p.is_file():
+            out.append(p)
+    return out
 
 
 def _configure_import(p):
@@ -698,6 +781,24 @@ def component_errors(slides: list[dict[str, Any]]) -> list[str]:
     return errs
 
 
+def _acks(slide: dict[str, Any]) -> list[str]:
+    """`with: {ack: custom_used}` (or a list) on one slide: the warnings it acknowledges."""
+    a = (slide.get("with") or {}).get("ack")
+    return [a] if isinstance(a, str) else [x for x in a or [] if isinstance(x, str)]
+
+
+def _no_headings_reason(art: Path, selector: str) -> str:
+    """Why `deck check` has no script headings to compare (F7)."""
+    if selector == "none":
+        return "deck.yaml pins script: none"
+    if not (art.parent / "script" / "script.yaml").is_file():
+        return "this module has no script artifact yet"
+    sart = art.parent / "script"
+    if selector == "latest" and store.latest(sart) is None:
+        return "the script has no version yet, and no script.md to read"
+    return "the pinned script cannot be read"
+
+
 def _configure_check(p):
     script_cmd._ref(p)
 
@@ -729,10 +830,11 @@ def deck_check(ns, res: Result) -> Result:
         )
         res.data = {"artifact": repo.rel(art), "build": "build.py"}
         return res
-    slides = (
-        yaml.safe_load((art / "src" / "slides.yaml").read_text(encoding="utf-8")) or []
-    )
-    errs = component_errors(slides)
+    try:
+        slides = slidesyaml.load(art / "src" / "slides.yaml", repo.rel(art / "src" / "slides.yaml"))
+    except slidesyaml.SlidesYamlError as exc:
+        return res.error("slides_yaml_invalid", exc.message, repairable=True)
+    errs = component_errors(slides) + customs.slide_errors(slides, art / "src")
     ids = [s.get("id") for s in slides]
     heads = script_headings(art, m["script"]) if m["script"] != "none" else None
     missing = [h for h in heads if h not in ids] if heads is not None else []
@@ -740,6 +842,12 @@ def deck_check(ns, res: Result) -> Result:
     common_deck = [i for i in ids if heads and i in heads]
     common_script = [h for h in (heads or []) if h in ids]
     custom = [s["id"] for s in slides if s.get("component") == "custom"]
+    deck_ack = set(m.get("acknowledge") or [])
+    acked = [
+        i for i in custom
+        if "custom_used" in deck_ack or "custom_used" in _acks(next(s for s in slides if s["id"] == i))
+    ]
+    unacked = [i for i in custom if i not in acked]
     res.data = {
         "artifact": repo.rel(art),
         "slides": ids,
@@ -748,12 +856,13 @@ def deck_check(ns, res: Result) -> Result:
         "extra": extra,
         "order_matches": common_deck == common_script,
         "custom": custom,
+        "acknowledged": {"custom_used": acked},
         "errors": errs,
     }
     res.text.append(
         f"{repo.rel(art)}: {len(ids)} slides; script headings "
         + (
-            "n/a"
+            f"n/a ({_no_headings_reason(art, m['script'])})"
             if heads is None
             else f"{len(heads)}; missing {len(missing)}, extra {len(extra)}, "
             f"order {'matches' if common_deck == common_script else 'differs'}"
@@ -770,11 +879,28 @@ def deck_check(ns, res: Result) -> Result:
         )
     if heads is not None and common_deck != common_script:
         res.warn("order_differs", "slide order differs from the script's section order")
-    if custom:
+    if unacked:
         res.warn(
             "custom_used",
-            f"component custom (src/custom.py) on: {', '.join(custom)}",
-            next="promote a recurring custom slide to a component",
+            f"component custom (src/custom.py) on: {', '.join(unacked)}",
+            next="promote a recurring custom slide to a component, or acknowledge it: "
+            "`with: {ack: custom_used}` on the slide, or `acknowledge: [custom_used]` in deck.yaml",
+        )
+    if acked:
+        res.text.append(f"  custom slides acknowledged (not warned): {', '.join(acked)}")
+    off = {} if "type_off_scale" in deck_ack else customs.type_off_scale(
+        [s_ for s_ in slides if "type_off_scale" not in _acks(s_)], art / "src"
+    )
+    res.data["type_off_scale"] = {k: [{"line": ln, "size": sz} for ln, sz in v] for k, v in off.items()}
+    for fname, found in off.items():
+        res.warn(
+            "type_off_scale",
+            f"{fname} sets {len(found)} explicit point size(s) (lines "
+            f"{', '.join(str(ln) for ln, _ in found[:6])}{'…' if len(found) > 6 else ''}): "
+            "sizes come from the theme's type roles",
+            next="use cx.type(<role>).size (roles: title, subtitle, heading, head, body, body_small, "
+            "caption, source, quote, kicker, numeral, statement, figure, chart_label), or acknowledge: "
+            "`acknowledge: [type_off_scale]` in deck.yaml",
         )
     for e in errs:
         res.text.append(f"  {e}")

@@ -29,15 +29,27 @@ change, but the change is a deliberate, recorded act.
 - **End every working session** by superseding the talk's handoff with a new one, then running
   `present validate`.
 
+The cross-skill map of every step, command and owner is [`lifecycle.md`](lifecycle.md). The
+sequence for improving a delivered talk is [`redelivery.md`](redelivery.md).
+
+## Review rounds
+
+Save each maintainer review as `docs/reviews/<date>-<name>.md`. Put the deck version it was raised
+against in the title or in a `## Round <n> (vX.Y.Z → applied in vA.B.C)` heading, and number the items
+`R-1`, `R-2`, … if later work needs to cite them. `present review status` indexes the files against
+the deck versions: a file with no later deck version is open. It reads those version numbers only,
+never the prose. **0.9.0.**
+
 ## Commands by stage
 
 | Stage | Commands |
 | --- | --- |
-| 1 | `present talk new`, `present talk status`, `present talk readme` |
+| 1 | `present talk new`, `present talk rename`, `present talk status`, `present talk readme` |
+| 2 | `present outline check`, `present outline sign --by <name>` (the lock is data: `docs/outline-signoff.yaml`) |
 | 3 | `present claims list`, `present claims check` |
 | 4 | `present script new`, `script check`, `script annotate`, `script bump`, `script approve` |
 | 5 | `present visual …`, `present deck …`, `present components gallery` |
 | 6 | `present delivery record`, `present delivery list` |
-| any | `present validate`, `present doctor`, `present explain <command>` |
+| any | `present talk next` (ranked work queue), `present validate`, `present doctor`, `present explain <command>` |
 
 `[enforced: present validate]` layout, schemas, receipts, approvals and one current handoff.

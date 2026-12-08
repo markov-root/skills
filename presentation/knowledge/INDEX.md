@@ -12,7 +12,9 @@ command. Everything else is guidance an agent applies and a reviewer checks.
 
 | You are about to… | Read |
 | --- | --- |
-| start a talk, or decide what to do next | [`protocol.md`](protocol.md) |
+| start a talk, or orient across skills (step, command, owner) | [`lifecycle.md`](lifecycle.md) |
+| decide what to do next; stages and locks | [`protocol.md`](protocol.md) |
+| re-deliver a delivered talk, or reuse its material for a new talk | [`redelivery.md`](redelivery.md) |
 | freeze, approve, pin or deliver a script or deck | [`artifact-contract.md`](artifact-contract.md) |
 | write or edit a script file | [`script-format.md`](script-format.md), then [`script-standard.md`](script-standard.md) |
 | check, cite or discuss a claim | [`claims.md`](claims.md) |

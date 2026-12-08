@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import copy
 import math
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from lxml import etree
@@ -54,7 +54,7 @@ from . import kit as dk
 
 # The component library version (task 0015): receipts record it; any visible change bumps it and
 # carries a gallery diff in COMPONENTS-CHANGELOG.md (task 0016).
-COMPONENTS_VERSION = "1.5.0"
+COMPONENTS_VERSION = "2.0.0"
 
 
 # ---------------------------------------------------------------- palette (from tokens)
@@ -104,14 +104,16 @@ TEXTURES = ("solid", "hatched", "backhatched", "dotted", "faded", "shade")
 series read by texture as well as tone (decided 9 Nov 2026):
 
 - solid: full colour, the key series ("April: found by model A").
-- hatched: 45° lines in the colour at 62% over a 14% ground of the same colour.
+- hatched: heavy 45° stripes in the colour (at least 85%) over a 14% ground of the same colour.
 - backhatched: the opposite diagonal, 135°; differs from hatched by direction, not density.
-- dotted: dots in the colour at 62% over the 14% ground.
+- dotted: a dense 50% dot field (a cross-hatch in LibreOffice), unmistakably not a stripe, so it
+  stays distinct from hatched in every renderer and at lecture distance.
 - faded: a plain 18% tint (context, e.g. the 2025 baseline); the last resort.
 - shade: the 14% ground alone.
 Order of use when a chart needs several: solid, hatched, dotted, backhatched, then faded.
 Textured fills (all but solid) take a thin 0.5 pt outline in the colour so the edge reads."""
-_PATTERN = {"hatched": "ltUpDiag", "backhatched": "ltDnDiag", "dotted": "pct20"}
+_PATTERN = {"hatched": "dkUpDiag", "backhatched": "dkDnDiag", "dotted": "pct50"}
+PATTERN_INK_MIN = 85  # components 1.9.0: a pattern's ink is never fainter than this, whatever the token
 PATTERN_INK, TEXTURE_GROUND, FADED_TINT = (
     int(brand.size("texture_pattern_ink_pct")),
     int(brand.size("texture_ground_pct")),
@@ -188,11 +190,11 @@ def texture(fmt, kind: str, color: RGBColor, outline=True):
     else:
         fill.patterned()
         fill.pattern = {
-            "hatched": MSO_PATTERN.LIGHT_UPWARD_DIAGONAL,
-            "backhatched": MSO_PATTERN.LIGHT_DOWNWARD_DIAGONAL,
-            "dotted": MSO_PATTERN.PERCENT_20,
+            "hatched": MSO_PATTERN.DARK_UPWARD_DIAGONAL,
+            "backhatched": MSO_PATTERN.DARK_DOWNWARD_DIAGONAL,
+            "dotted": MSO_PATTERN.PERCENT_50,
         }[kind]
-        fill.fore_color.rgb = tint(color, PATTERN_INK)
+        fill.fore_color.rgb = tint(color, max(PATTERN_INK, PATTERN_INK_MIN))
         fill.back_color.rgb = tint(color, TEXTURE_GROUND)
     if kind != "solid" and outline:
         fmt.line.color.rgb = color
@@ -202,6 +204,78 @@ def texture(fmt, kind: str, color: RGBColor, outline=True):
 
 
 BODY, DISPLAY = dk.BODY, dk.DISPLAY
+
+
+# ---------------------------------------------------------------- typography roles (2.0.0, R-5)
+class TypeSpec(dict):
+    """One typography role at the active scale: `.size` (pt), `.font` (family), `.bold`, `.italic`.
+    Components and custom modules read sizes only from here (`cx.type(role)`), never as numbers."""
+
+    def __getattr__(self, k):
+        try:
+            return self[k]
+        except KeyError:
+            raise AttributeError(k) from None
+
+
+def type_role(role: str, scale: str | None = None) -> TypeSpec:
+    """The role's size, family, weight at the deck's scale (`deck.yaml scale:`), or at `scale`
+    ("standard" | "room") when given. Roles: title, subtitle, heading, head, body, body_small,
+    caption, source, quote, kicker, numeral, statement, chart_label."""
+    return TypeSpec(brand.type_spec(role, scale if scale in brand.TYPE_SCALES else None))
+
+
+def __getattr__(name):  # `cx.type(role)` for custom modules, without shadowing the builtin here
+    if name == "type":
+        return type_role
+    raise AttributeError(name)
+
+
+def _sc(size):
+    """A component's `size` argument as a scale: "room" / "standard", or None for the deck's."""
+    if size in (None, "standard", "room"):
+        return size
+    raise ValueError(f'size must be "standard" or "room", not {size!r}')
+
+
+# ---------------------------------------------------------------- the talk's parts (2.0.0, R-2/R-3)
+PARTS: list[dict] = []  # set per build from deck.yaml `parts:`; section breaks and `contents` read it
+
+
+def normalize_parts(parts) -> list[dict]:
+    """Parts as [{id, title, description, weight}]: a part may be a bare string (its title)."""
+    out = []
+    for i, p_ in enumerate(parts or []):
+        d = {"title": p_} if isinstance(p_, str) else dict(p_)
+        d.setdefault("id", f"part-{i + 1}")
+        d.setdefault("description", None)
+        d.setdefault("weight", 1)
+        out.append(d)
+    return out
+
+
+def set_parts(parts) -> list[dict]:
+    """The deck's part list, once per build (deck.yaml `parts:`)."""
+    PARTS[:] = normalize_parts(parts)
+    return PARTS
+
+
+def part_index(part, parts=None) -> int:
+    """0-based index of a part given by id, by title, or by 1-based number."""
+    parts = normalize_parts(parts) if parts is not None else PARTS
+    if isinstance(part, int):
+        if not 1 <= part <= len(parts):
+            raise ValueError(f"part {part} is outside the deck's {len(parts)} parts")
+        return part - 1
+    for i, p_ in enumerate(parts):
+        if part in (p_["id"], p_["title"]):
+            return i
+    raise ValueError(f"part {part!r} is not among the deck's parts ({', '.join(p_['id'] for p_ in parts) or 'none declared: add `parts:` to deck.yaml'})")
+
+
+def _tp(role, size=None):
+    """(pt size) of a role under a component's `size` argument."""
+    return brand.type_spec(role, _sc(size))["size"]
 
 # ---------------------------------------------------------------- geometry (EMU)
 IN = 914400
@@ -301,6 +375,9 @@ SOURCES_LABEL = "Sources"
 SOURCE_CELLS = 4  # the footer grid: at least four equidistant cells, so positions repeat slide to slide
 
 
+NOTES: list[str] = []  # advisories a build collects (the worker reports them as warnings)
+
+
 def cell_row(slide, x, y, w, h, cells, label=None, min_cells=1, size=9, color=None,
              italic=False, name="cells", label_w=None):
     """One row of equidistant cells (components 1.4.0): the table system shared by the `SOURCES`
@@ -325,6 +402,11 @@ def cell_row(slide, x, y, w, h, cells, label=None, min_cells=1, size=9, color=No
         return all(len(c["t"]) * f * 0.56 * PT <= cw - int(0.18 * IN) - sw_w for c in cells)
 
     fs = next((f for f in (size, size - 1, size - 1.5) if fits(f)), size - 2)  # one size per row
+    if not fits(size - 2) and name.startswith("source-footer"):
+        NOTES.append(
+            "the SOURCES footer wraps: a source label is too long for its cell even at "
+            f"{size - 2:g} pt; give it a shorter `short`"
+        )
     for i, c in enumerate(cells):
         cx0 = x + lw + i * cw
         if i:
@@ -372,7 +454,7 @@ def source_footer(slide, *sources):
         seen.add(s_.short)
         cells.append({"t": s_.short, "url": getattr(s_, "url", None)})
     shapes = cell_row(slide, x, y, w, h, cells, label=SOURCES_LABEL, min_cells=SOURCE_CELLS,
-                      size=9, italic=True, name="source-footer")
+                      size=_tp("source"), italic=True, name="source-footer")
     return shapes[0]
 
 
@@ -394,10 +476,22 @@ def text(
     spacing=None,
     line=None,
     caps=False,
+    fit=False,
+    role=None,
+    italic=False,
 ):
-    """Native text box (no margins, wrapped). content: str, or paragraphs = list of lists of runs,
+    """Native text box (no margins, wrapped). role: a typography role (`cx.type`): its size, family,
+    weight and italics replace `size`, `font`, `bold`, `italic`. content: str, or paragraphs = list of lists of runs,
     a run being str or dict(t=, size=, color=, bold=, font=, italic=, url=). spacing: letter spacing in
-    pt (caps labels use 1.2). line: line spacing multiple."""
+    pt (caps labels use 1.2). line: line spacing multiple. fit: for a plain-string `content`, shrink
+    the size (down to half) until the text fits one line in w, so a long numeral never wraps."""
+    if role:
+        ts = brand.type_spec(role)
+        size, font, bold, italic = ts["size"], ts["font"], ts["bold"], ts["italic"]
+    if fit and isinstance(content, str) and content:
+        need = text_width(content, size, bold)
+        if need > w:
+            size = max(size * 0.5, size * w / need)
     tb = slide.shapes.add_textbox(Emu(int(x)), Emu(int(y)), Emu(int(w)), Emu(int(h)))
     if name:
         tb.name = name
@@ -420,7 +514,7 @@ def text(
             f.size = Pt(spec.get("size", size))
             f.color.rgb = spec.get("color", color)
             f.bold = spec.get("bold", bold)
-            f.italic = spec.get("italic", False)
+            f.italic = spec.get("italic", italic)
             f.name = spec.get("font", font)
             sp = spec.get("spacing", spacing)
             if sp:
@@ -431,15 +525,16 @@ def text(
 
 
 def label(
-    slide, x, y, w, content, color=LABEL, size=9.5, name=None, align=PP_ALIGN.LEFT
+    slide, x, y, w, content, color=LABEL, size=9.5, name=None, align=PP_ALIGN.LEFT, h=None
 ):
-    """Small bold caps label with letter spacing ("APRIL 2026", "TASK LENGTH, 50% SUCCESS")."""
+    """Small bold caps label with letter spacing ("APRIL 2026", "TASK LENGTH, 50% SUCCESS").
+    h: box height (default one line)."""
     return text(
         slide,
         x,
         y,
         w,
-        int(size * 1.6 * PT),
+        int(h if h is not None else size * 1.6 * PT),
         content,
         size,
         color,
@@ -451,13 +546,28 @@ def label(
     )
 
 
-def box(slide, x, y, w, h, fill=TINT, name=None, shape=MSO_SHAPE.RECTANGLE, tex=None):
+def box(slide, x, y, w, h, fill=TINT, name=None, shape=MSO_SHAPE.RECTANGLE, tex=None,
+        outline=None, dash=None, radius=None, weight=1.0):
     """Filled shape, never a shadow; no outline unless textured (`tex`, see TEXTURES: the
-    thin same-colour edge of a hatched/dotted/faded mark)."""
+    thin same-colour edge of a hatched/dotted/faded mark). outline: an outline colour (weight pt),
+    dash: a named dash style (see `line`) for it; fill=None draws an outline-only box. radius:
+    corner radius in inches (a rounded rectangle)."""
+    if radius:
+        shape = MSO_SHAPE.ROUNDED_RECTANGLE
     s = slide.shapes.add_shape(
         shape, Emu(int(x)), Emu(int(y)), Emu(int(w)), Emu(int(h))
     )
-    texture(s, tex or "solid", fill, outline=False)
+    if fill is None:
+        s.fill.background()
+    else:
+        texture(s, tex or "solid", fill, outline=False)
+    if radius:
+        s.adjustments[0] = min(0.5, radius * IN / max(1, min(w, h)))
+    if outline is not None:
+        s.line.color.rgb = outline
+        s.line.width = Pt(weight)
+        if dash:
+            s.line.dash_style = DASHES[dash]
     s.shadow.inherit = False
     dk._drop_style(s)
     if name:
@@ -475,6 +585,16 @@ def vrule(slide, x, y, h, color=RULE, weight=0.75, name=None):
     return line(slide, x, y, x, y + h, color, weight, name=name)
 
 
+DASHES = {
+    "solid": MSO_LINE_DASH_STYLE.SOLID,
+    "dash": MSO_LINE_DASH_STYLE.DASH,
+    "dot": MSO_LINE_DASH_STYLE.ROUND_DOT,
+    "square_dot": MSO_LINE_DASH_STYLE.SQUARE_DOT,
+    "long_dash": MSO_LINE_DASH_STYLE.LONG_DASH,
+    "dash_dot": MSO_LINE_DASH_STYLE.DASH_DOT,
+}
+
+
 def line(
     slide,
     x1,
@@ -487,14 +607,15 @@ def line(
     arrow=False,
     name=None,
 ):
-    """Straight connector; arrow=True puts an arrowhead at (x2, y2)."""
+    """Straight connector; arrow=True puts an arrowhead at (x2, y2). dash: True (dashed) or a
+    name from DASHES ("dot", "long_dash", "dash_dot", ...)."""
     c = slide.shapes.add_connector(
         MSO_CONNECTOR.STRAIGHT, Emu(int(x1)), Emu(int(y1)), Emu(int(x2)), Emu(int(y2))
     )
     c.line.color.rgb = color
     c.line.width = Pt(weight)
     if dash:
-        c.line.dash_style = MSO_LINE_DASH_STYLE.DASH
+        c.line.dash_style = DASHES["dash" if dash is True else dash]
     if arrow:
         ln = c.line._get_or_add_ln()
         tail = etree.SubElement(ln, qn("a:tailEnd"))
@@ -505,6 +626,38 @@ def line(
     if name:
         c.name = name
     return c
+
+
+def poly(slide, points, fill=TINT, outline=None, weight=1.0, name=None):
+    """A filled polygon through points [(x, y)] in EMU, without the theme shadow or style."""
+    pts = [(int(a), int(b)) for a, b in points]
+    fb = slide.shapes.build_freeform(pts[0][0], pts[0][1])
+    fb.add_line_segments(pts[1:], close=True)
+    s = fb.convert_to_shape()
+    if fill is None:
+        s.fill.background()
+    else:
+        s.fill.solid()
+        s.fill.fore_color.rgb = fill
+    if outline is None:
+        s.line.fill.background()
+    else:
+        s.line.color.rgb = outline
+        s.line.width = Pt(weight)
+    s.shadow.inherit = False
+    dk._drop_style(s)
+    if name:
+        s.name = name
+    return s
+
+
+def picture(slide, png, x, y, h=None, w=None, name="picture"):
+    """An image file placed at a given height (or width), aspect kept, in its own colours."""
+    kw = {"height": Emu(int(h))} if h else {"width": Emu(int(w))}
+    pic = slide.shapes.add_picture(str(png), Emu(int(x)), Emu(int(y)), **kw)
+    pic.name = name
+    dk.USED.add(Path(png))
+    return pic
 
 
 def dot(slide, cx, cy, d, fill=NAVY, name=None):
@@ -567,6 +720,7 @@ LOGO_ROLES = {
         1.5,
     ),  # a logo beside or above text: partner rows, signers, doers, headers
     "label": (0.036, 0.19, 0.21),  # provider mark beside a model label on a chart
+    "head": (0.07, 0.3, 0.8),  # provider mark above a table column header
 }
 
 
@@ -625,13 +779,22 @@ def logo_path(slug: str) -> Path:
 
 
 # ================================================================ slides and builds
-def new_slide(prs, base, title, sources=()):
+SUBTITLE: list = [None]  # the declared slide's `subtitle:` while it renders (set by declare.render_slide)
+
+
+def new_slide(prs, base, title, sources=(), subtitle=None):
     """A fresh slide on the deck frame: copy of `base` (team frame slide) with every content and
-    footer shape removed, the title set (display-font, sentence case) and the source footer written."""
+    footer shape removed, the title set (display-font, sentence case, the `title` role) and the
+    source footer written. subtitle: one line under the title (the `subtitle` role): a title that
+    wraps is too long (R-7); the slide declares `subtitle:` instead."""
     s = dk.duplicate(prs, base)
     for sh in dk.content_shapes(s):
         dk.remove(sh)
-    dk.style(s, title=title, footer=None)
+    dk.style(s, title=title, footer=None, title_size=_tp("title"))
+    subtitle = subtitle or SUBTITLE[0]
+    if subtitle:
+        text(s, X0, int(0.78 * IN), X1 - X0, int(0.3 * IN), subtitle, _tp("subtitle"), LABEL,
+             name="frame-subtitle")
     source_footer(s, *sources)
     return s
 
@@ -651,19 +814,21 @@ def steps(prs, base, title, sources, n, draw, notes=None, takeaway_text=None):
     return out
 
 
-def takeaway(slide, content, x=X0, y=Y0, w=None, size=14, name="takeaway"):
-    """The slide's core point in one line above the visual: 14 pt navy, an optional bold lead.
-    content: str, or (lead, rest) to set the lead in bold."""
+def takeaway(slide, content, x=X0, y=Y0, w=None, size=None, name="takeaway", h=None):
+    """The slide's core point in one line above the visual: the `subtitle` role, navy, an optional bold lead.
+    content: str, or (lead, rest) to set the lead in bold. h: the text box's height (default 0.5 in,
+    room for two lines; the one-line takeaway under a full-width chart passes 0.3 in)."""
     w = w or (X1 - x)
+    size = size or _tp("subtitle")
     runs = (
-        [{"t": content[0], "bold": True}, {"t": " " + content[1]}]
+        [{"t": content[0].rstrip(), "bold": True}, {"t": " " + content[1].lstrip()}]
         if isinstance(content, tuple)
         else [content]
     )
-    return text(slide, x, y, w, int(0.5 * IN), [runs], size, NAVY, name=name)
+    return text(slide, x, y, w, h or int(0.5 * IN), [runs], size, NAVY, name=name)
 
 
-PANEL_LEAD_SIZE = brand.size("panel_lead_pt")
+PANEL_LEAD_SIZE = brand.size("panel_lead_pt")  # kept for old imports; panel_lead reads the `kicker` role
 
 _FONTS = {}
 
@@ -679,6 +844,15 @@ def _font(bold):
         except Exception:  # noqa: BLE001  (fallback: average glyph width)
             _FONTS[bold] = None
     return _FONTS[bold]
+
+
+def text_width(t, size, bold=False):
+    """Width in EMU of one line of body-font text at `size` pt, from the real glyph advances (PIL
+    and the token font file); without them, 0.58 em (bold) or 0.53 em per character."""
+    f = _font(bold)
+    if f is None:
+        return len(t) * size * (0.58 if bold else 0.53) * PT
+    return f.getlength(t) / 100 * size * PT
 
 
 def text_lines(runs, size, w):
@@ -710,11 +884,13 @@ def text_lines(runs, size, w):
     return n
 
 
-def panel_lead(slide, x, y, w, content, size=PANEL_LEAD_SIZE, name="takeaway"):
+def panel_lead(slide, x, y, w, content, size=None, name="takeaway"):
     """The takeaway as the side panel's lead sentence (library v2): body-font 15 pt navy, the
     lead in bold, wrapped to the panel width, an orange 1.5 pt rule under it. Returns the y
     below it (where the rail starts)."""
     lead, rest = content if isinstance(content, tuple) else ("", content)
+    lead, rest = lead.rstrip(), rest.lstrip()
+    size = size or _tp("kicker")  # the token `size.panel_lead_pt` is superseded by the `kicker` role (2.0.0)
     n = text_lines([(lead, True), (rest, False)], size, w)
     h = int(n * size * 1.3 * PT)
     runs = ([{"t": lead, "bold": True}] if lead else []) + [
@@ -741,6 +917,8 @@ def rail(
     bottom=Y1,
     note=None,
     blocks=(),
+    numbered=False,
+    size=None,
 ):
     """The rail: a small caps label, one hero value with its context, then 2–4 small ordered facts.
 
@@ -751,15 +929,39 @@ def rail(
     (the ECI rail: frontier rate, then open-weight lag, then consumer hardware): [(label, figure,
     note)] each a caps label, a display-font 30 pt figure (str, or (number, unit)) and an 11 pt note,
     hairlines between. upto: how many facts/blocks to draw (builds; None = all). note: method or
-    scope line at the bottom (9.5 pt grey). Returns the y below the last element."""
+    scope line at the bottom (9.5 pt grey; its height follows its text and the blocks stop above
+    it). numbered: the facts are a numbered list (the value column shows 1, 2, 3 and a fact may be
+    just its explanation, a str). A block may carry a 4th item, its figure colour. Block gaps shrink (to 0.12 in) so the
+    blocks end above `bottom`; `head` wraps to as many lines as it needs. Returns the y below
+    the last element."""
+    cap, bs, bd = _tp("caption", size), _tp("body_small", size), _tp("body", size)
+    fig, st, kk = _tp("figure", size), _tp("statement", size), _tp("kicker", size)
+    note_h = (
+        max(int(0.2 * IN), int(text_lines(note, cap, w) * cap * 1.32 * PT)) if note else 0
+    )
     if blocks:
-        for i, (lab, fig, nt) in enumerate(blocks if upto is None else blocks[:upto]):
+        shown_blocks = list(blocks if upto is None else blocks[:upto])
+        hs = [int(text_lines(b[2], bs, w) * bs * 1.32 * PT) for b in blocks]
+        gap = int(0.32 * IN)
+        if len(blocks) > 1:  # room for ALL blocks, so a build never moves the geometry
+            room = bottom - (note_h + int(0.1 * IN) if note else 0) - y
+            need = sum(int(0.84 * IN) + h_ for h_ in hs)
+            gap = int(min(gap, max(int(0.12 * IN), (room - need) / (len(blocks) - 1))))
+            if need + (len(blocks) - 1) * gap > room + int(0.02 * IN):
+                raise ValueError(
+                    f"rail: {len(blocks)} blocks need {(need + (len(blocks) - 1) * gap) / IN:.2f} in "
+                    f"but only {room / IN:.2f} in remain above the footer"
+                    f"{' note' if note else ''}; shorten the notes or drop a block"
+                )
+        for i, blk in enumerate(shown_blocks):
+            lab, fig, nt = blk[:3]
+            col = blk[3] if len(blk) > 3 else hero_color
             if i:
-                rule(slide, x, y - int(0.14 * IN), w, name=f"rail-block-{i}-r")
-            label(slide, x, y, w, lab, name=f"rail-block-{i}-l")
+                rule(slide, x, y - gap // 2 - int(0.02 * IN), w, name=f"rail-block-{i}-r")
+            label(slide, x, y, w, lab, size=cap, name=f"rail-block-{i}-l")
             big, unit = (fig, "") if isinstance(fig, str) else fig
-            runs = [{"t": big, "size": 30}] + (
-                [{"t": " " + unit, "size": 13, "font": BODY, "bold": True}]
+            runs = [{"t": big, "size": st}] + (
+                [{"t": " " + unit, "size": bd, "font": BODY, "bold": True}]
                 if unit
                 else []
             )
@@ -770,14 +972,13 @@ def rail(
                 w,
                 int(0.55 * IN),
                 [runs],
-                30,
-                hero_color,
+                st,
+                col,
                 font=DISPLAY,
                 name=f"rail-block-{i}-f",
                 anchor=MSO_ANCHOR.BOTTOM,
             )
-            n = text_lines(nt, 11, w)
-            h = int(n * 11 * 1.32 * PT)
+            h = hs[i]
             text(
                 slide,
                 x,
@@ -785,35 +986,42 @@ def rail(
                 w,
                 h,
                 nt,
-                11,
+                bs,
                 LABEL,
                 name=f"rail-block-{i}-n",
             )
-            y += int(0.84 * IN) + h + int(0.32 * IN)
+            y += int(0.84 * IN) + h + gap
         if note:
             text(
                 slide,
                 x,
-                bottom - int(0.42 * IN),
+                bottom - note_h,
                 w,
-                int(0.42 * IN),
+                note_h,
                 note,
-                9.5,
+                cap,
                 MUTED,
                 name="rail-note",
                 anchor=MSO_ANCHOR.BOTTOM,
             )
         return y
-    label(slide, x, y, w, head, name="rail-head")
-    y += int(0.32 * IN)
+    head_lines = max(
+        1,
+        math.ceil(
+            (text_width(head.upper(), cap, True) + len(head) * 1.2 * PT) / max(w, 1)
+        ),
+    )
+    head_h = int(head_lines * cap * 1.6 * PT)
+    label(slide, x, y, w, head, size=cap, name="rail-head", h=head_h)
+    y += max(int(0.32 * IN), head_h + int(0.1 * IN))
     if hero is not None:
         runs = (
             [{"t": t, "size": s} for t, s in hero]
             if isinstance(hero, list)
-            else [{"t": hero, "size": 40}]
+            else [{"t": hero, "size": fig}]
         )
         if unit:
-            runs.append({"t": "  " + unit, "size": 15, "font": BODY, "bold": True})
+            runs.append({"t": "  " + unit, "size": kk, "font": BODY, "bold": True})
         text(
             slide,
             x,
@@ -821,7 +1029,7 @@ def rail(
             w,
             int(0.7 * IN),
             [runs],
-            40,
+            fig,
             hero_color,
             font=DISPLAY,
             name="rail-hero",
@@ -829,20 +1037,24 @@ def rail(
         )
         y += int(0.78 * IN)
     if context:
-        n = text_lines(context, 12, w)
-        h = int(n * 12 * 1.3 * PT)
-        text(slide, x, y, w, h, context, 12, LABEL, name="rail-context")
+        n = text_lines(context, bd, w)
+        h = int(n * bd * 1.3 * PT)
+        text(slide, x, y, w, h, context, bd, LABEL, name="rail-context")
         y += h + int(0.14 * IN)
     shown = facts if upto is None else facts[:upto]
     if shown:
         rule(slide, x, y, w, name="rail-rule")
         y += int(0.16 * IN)
-    vw = int(1.12 * IN)
+    vw = int((1.5 if (_sc(size) or brand.SCALE) == "room" else 1.12) * IN)
     for i, f in enumerate(shown):
+        if isinstance(f, str):
+            f = (f,)
+        if numbered:
+            f = (str(i + 1), f[-1] if len(f) == 1 else f[1], *f[2:])
         value, expl = f[0], f[1]
         col = f[2] if len(f) > 2 else NAVY
-        n = text_lines(expl, 11, w - vw)
-        h = max(int(0.3 * IN), int(n * 11 * 1.32 * PT))
+        n = text_lines(expl, bs, w - vw)
+        h = max(int(0.3 * IN), int(n * bs * 1.32 * PT))
         text(
             slide,
             x,
@@ -850,7 +1062,7 @@ def rail(
             vw - int(0.08 * IN),
             int(0.3 * IN),
             value,
-            15,
+            kk,
             col,
             bold=True,
             name=f"rail-fact-{i}-v",
@@ -862,7 +1074,7 @@ def rail(
             w - vw,
             h,
             expl,
-            11,
+            bs,
             LABEL,
             name=f"rail-fact-{i}-t",
         )
@@ -871,11 +1083,11 @@ def rail(
         text(
             slide,
             x,
-            bottom - int(0.42 * IN),
+            bottom - note_h,
             w,
-            int(0.42 * IN),
+            note_h,
             note,
-            9.5,
+            cap,
             MUTED,
             name="rail-note",
             anchor=MSO_ANCHOR.BOTTOM,
@@ -883,14 +1095,55 @@ def rail(
     return y
 
 
-def rail_area(side="right"):
+RAIL_W_ROOM = int(4.2 * IN)  # the rail's text width on the lecture-room scale (R-8)
+
+
+def rail_w(size=None):
+    """The rail's text width: 3.05 in on the standard scale, 4.2 in on the room scale."""
+    return RAIL_W_ROOM if (_sc(size) or brand.SCALE) == "room" else RAIL_W
+
+
+def rail_area(side="right", size=None):
     """(main_box, rail_x, divider_x) for a slide with a rail on `side` ("right" or "left")."""
+    rw = rail_w(size)
     if side == "right":
-        rx = X1 - RAIL_W
+        rx = X1 - rw
         div = rx - RAIL_GAP
         return (X0, Y0, div - RAIL_GAP - X0, Y1 - Y0), rx, div
-    div = X0 + RAIL_W + RAIL_GAP
+    div = X0 + rw + RAIL_GAP
     return (div + RAIL_GAP, Y0, X1 - div - RAIL_GAP, Y1 - Y0), X0, div
+
+
+def _stage_items(sync, k):
+    """Items shown at build stage k: sync True = k, a list = sync[k-1], False/None = all."""
+    if sync is True:
+        return k
+    if sync:
+        return sync[k - 1]
+    return None
+
+
+DIRECTIONS = {"lower": "Lower is better", "higher": "Higher is better"}
+DIRECTION_W = int(1.9 * IN)
+
+
+def _legend_and_direction(s, x, y, w, h, legend, legend_sync, k, direction):
+    """Draw the legend (bottom of the visual, library v2) and the reading-direction note at the
+    right end of the same row; returns the height left for the visual."""
+    if direction is not None and direction not in DIRECTIONS:
+        raise ValueError(f"direction must be one of {sorted(DIRECTIONS)}, not {direction!r}")
+    if not legend and direction is None:
+        return h
+    lw = w - (DIRECTION_W if direction else 0)
+    nr = legend_rows(legend, None, lw) if legend else 1
+    lh = int(0.3 * IN) + (nr - 1) * int(10 * LEGEND_ROW * PT)
+    top = y + h - lh + int(0.04 * IN)
+    if legend:
+        legend_line(s, x, top, legend, max_w=lw, upto=_stage_items(legend_sync, k))
+    if direction:
+        text(s, x + w - DIRECTION_W, top, DIRECTION_W, int(0.25 * IN), DIRECTIONS[direction], 12,
+             LABEL, bold=True, align=PP_ALIGN.RIGHT, name="reading-direction")
+    return h - (lh + int(0.08 * IN))
 
 
 def chart_slide(
@@ -908,6 +1161,8 @@ def chart_slide(
     rail_from=1,
     legend=None,
     takeaway_below=False,
+    legend_sync=False,
+    direction=None,
 ):
     """One chart (or native visual) per slide. The rail is a per-slide choice (lesson 0008):
     the side panel exists only when the slide has one; by default the panel (right or left)
@@ -933,6 +1188,11 @@ def chart_slide(
     k items (the ECI pattern: rate, then lag, then consumer hardware); a list: stage k shows
     rail_sync[k-1] items; False: all items from stage 1. rail_from: first stage that shows the
     rail (its space is reserved from stage 1, so the chart never moves). takeaway_text: str or (lead, rest).
+    legend_sync: the legend grows with the builds (True: stage k shows k items; a list: stage k shows
+    legend_sync[k-1]); room for the FULL legend is reserved from stage 1.
+    direction: "lower" or "higher": the chart's reading direction, set as "Lower is better" /
+    "Higher is better" at the right end of the legend row (a row is reserved for it when the
+    chart has no legend).
     Returns the build slides."""
 
     if takeaway_below and rail_spec:
@@ -949,34 +1209,29 @@ def chart_slide(
     def one(s, k):
         if takeaway_below:  # no rail: the visual spans the full content width
             x, y, w, h = X0, Y0, X1 - X0, Y1 - Y0 - int(0.36 * IN)
-            if legend:  # legends at the bottom of the visual, every chart (library v2)
-                nr = legend_rows(legend, 10, w)
-                lh = int(0.3 * IN) + (nr - 1) * int(10 * LEGEND_ROW * PT)
-                legend_line(s, x, y + h - lh + int(0.04 * IN), legend, max_w=w)
-                h -= lh + int(0.08 * IN)
+            h = _legend_and_direction(s, x, y, w, h, legend, legend_sync, k, direction)
             draw(s, (x, y, w, h), k)
             if takeaway_text:  # None = the title carries the takeaway
-                takeaway(s, takeaway_text, y=Y1 - int(0.34 * IN))
+                # one line, 0.3 in high: it ends on the content bottom, inside the footer clearance
+                takeaway(s, takeaway_text, y=Y1 - int(0.3 * IN), h=int(0.3 * IN))
             return
+        rsz = (rail_spec or {}).get("size")
+        rw = rail_w(rsz)
         main, rx, div = rail_area(
-            rail_side
+            rail_side, rsz
         )  # the side panel always exists (takeaway lives there)
         x, y, w, h = main
-        if legend:  # legends at the bottom of the visual, every chart (library v2)
-            nr = legend_rows(legend, 10, w)
-            lh = int(0.3 * IN) + (nr - 1) * int(10 * LEGEND_ROW * PT)
-            legend_line(s, x, y + h - lh + int(0.04 * IN), legend, max_w=w)
-            h -= lh + int(0.08 * IN)
+        h = _legend_and_direction(s, x, y, w, h, legend, legend_sync, k, direction)
         draw(s, (x, y, w, h), k)
         vrule(s, div, Y0, Y1 - Y0, name="rail-divider")
-        ry = panel_lead(s, rx, Y0 + int(0.02 * IN), RAIL_W, takeaway_text)
+        ry = panel_lead(s, rx, Y0 + int(0.02 * IN), rw, takeaway_text, size=None if rsz is None else _tp("kicker", rsz))
         if rail_spec and k >= rail_from:
             spec = dict(rail_spec)
             if rail_sync is True:
                 spec["upto"] = k
             elif rail_sync:
                 spec["upto"] = rail_sync[k - 1]
-            rail(s, rx, ry, RAIL_W, **spec)
+            rail(s, rx, ry, rw, **spec)
 
     return steps(prs, base, title, sources, stages, one, notes)
 
@@ -1056,11 +1311,12 @@ class Plot:
         return self.x(xv), self.y(yv)
 
 
-def style_chart(chart, layout=(0.07, 0.04, 0.9, 0.84), font_size=10):
+def style_chart(chart, layout=(0.07, 0.04, 0.9, 0.84), font_size=None):
     """The one chart style: body-font, transparent background without border, no title, no legend
     (`legend_line` draws it natively), light grid, grey axis text, square corners, and the inner
     plot area at a fixed manual layout (fractions x, y, w, h of the chart frame) so overlays can
-    be placed with `Plot`."""
+    be placed with `Plot`. font_size: default the `chart_label` role."""
+    font_size = font_size or _tp("chart_label")
     cs = chart._chartSpace
     rc = cs.find(qn("c:roundedCorners"))
     if rc is None:
@@ -1111,9 +1367,10 @@ def _axis(
     log=None,
     line=True,
     labels=True,
-    size=10,
+    size=None,
     color=LABEL,
 ):
+    size = size or _tp("chart_label")
     if lo is not None:
         ax.minimum_scale = lo
     if hi is not None:
@@ -1147,8 +1404,9 @@ def _axis(
         lb.set("val", str(log))
 
 
-def _label_point(point, content, pos, size=10, color=NAVY):
+def _label_point(point, content, pos, size=None, color=NAVY):
     """Per-point data label with rich text: content str or list of (text, size, color, bold)."""
+    size = size or _tp("chart_label")
     dl = point.data_label
     tf = dl.text_frame
     runs = content if isinstance(content, list) else [(content, size, color, True)]
@@ -1169,8 +1427,95 @@ def _label_point(point, content, pos, size=10, color=NAVY):
     return dl
 
 
+def snap_year_axis(ax: dict) -> dict:
+    """A date axis labelled by year (`fmt` "yyyy") with `major` of about 365.25 days drifts: the
+    leap day pulls a later tick back to 31 December, so one year is labelled twice (task 0023).
+    When `lo` is within a few days of 1 January, move it to 2 January (every tick then falls
+    inside its own year: 1 January + 0.25 .. 1.25 days). Returns a new dict; other axes as is."""
+    lo, major = ax.get("lo"), ax.get("major")
+    if "yyyy" not in str(ax.get("fmt") or "") or lo is None or major is None:
+        return ax
+    if not 364 <= float(major) <= 366:
+        return ax
+    d = date(1899, 12, 30) + timedelta(days=int(lo))
+    jan1 = date(d.year + 1 if d.month == 12 else d.year, 1, 1)
+    if abs((d - jan1).days) > 3:
+        return ax
+    return {**ax, "lo": serial(date(jan1.year, 1, 2)), "major": 365.25}
+
+
+def _stairs(points, extend_to=None):
+    """A step line through points: hold each value until the next x, then rise. Returns
+    (expanded points, index map original -> expanded)."""
+    out, idx = [tuple(points[0])], {0: 0}
+    for i in range(1, len(points)):
+        (x0, y0), (x1, y1) = points[i - 1], points[i]
+        out.append((x1, y0))
+        out.append((x1, y1))
+        idx[i] = len(out) - 1
+    if extend_to is not None and extend_to > points[-1][0]:
+        out.append((extend_to, points[-1][1]))
+    return out, idx
+
+
+def _num_lit(vals):
+    nl = _el("c:numLit")
+    fc = _el("c:formatCode")
+    fc.text = "General"
+    nl.append(fc)
+    nl.append(_el("c:ptCount", val=len(vals)))
+    for i, v in enumerate(vals):
+        pt = _el("c:pt", idx=i)
+        ve = _el("c:v")
+        ve.text = repr(float(v))
+        pt.append(ve)
+        nl.append(pt)
+    return nl
+
+
+def _error_bars(ser, plus, minus, color, width_pt=1.25):
+    """Custom vertical error bars on an XY series (c:errBars before c:xVal)."""
+    eb = _el("c:errBars")
+    eb.append(_el("c:errDir", val="y"))
+    eb.append(_el("c:errBarType", val="both"))
+    eb.append(_el("c:errValType", val="cust"))
+    eb.append(_el("c:noEndCap", val=0))
+    for tag, vals in (("c:plus", plus), ("c:minus", minus)):
+        el = _el(tag)
+        el.append(_num_lit(vals))
+        eb.append(el)
+    sp = _el("c:spPr")
+    ln = etree.SubElement(sp, qn("a:ln"), w=str(int(width_pt * PT)))
+    sf = etree.SubElement(ln, qn("a:solidFill"))
+    etree.SubElement(sf, qn("a:srgbClr"), val=str(color))
+    eb.append(sp)
+    ser._element.find(qn("c:xVal")).addprevious(eb)
+
+
+def gutter_labels(slide, plot, items, size=None, gap=0.04, min_dy=0.2, name="gutter"):
+    """Labels in the margin right of the plot, one per line end, nudged apart so they never
+    overlap. items: [(y_value, text, color)]; the margin is the chart frame's width beyond the
+    plot (give chart_xy a `layout` that leaves one). Returns the text shapes."""
+    size = size or _tp("chart_label") + 0.5
+    x = plot.left + plot.width + int(gap * IN)
+    w = plot.gf.left + plot.gf.width - x
+    h = int(0.34 * IN)
+    ordered = sorted(((plot.y(v), t, c) for v, t, c in items), key=lambda r: r[0])
+    out, last = [], None
+    for k, (yy, t, c) in enumerate(ordered):
+        if last is not None and yy - last < int(min_dy * IN):
+            yy = last + int(min_dy * IN)
+        last = yy
+        out.append(
+            text(slide, x, yy - h // 2, w, h, t, size, c, bold=True,
+                 anchor=MSO_ANCHOR.MIDDLE, name=f"{name}-{k}")
+        )
+    return out
+
+
 def chart_xy(
-    slide, bx, series, x_axis, y_axis, layout=(0.075, 0.03, 0.905, 0.86), name="chart"
+    slide, bx, series, x_axis, y_axis, layout=(0.075, 0.03, 0.905, 0.86), name="chart",
+    reference_line=None,
 ):
     """XY scatter (date or numeric x), any mix of point clouds and lines, with per-point labels.
 
@@ -1182,11 +1527,53 @@ def chart_xy(
       band: [(x, lo, hi)] instead of points draws a filled uncertainty band (no line, no markers)
       behind the chart's lines: `color` at `opacity` (default 0.18). Stack ±2σ under ±1σ by
       listing the wider band first.
+      step: True draws the line as a staircase (hold, then rise: a record that stays until beaten),
+      held on to `extend_to` (an x value); label indices refer to the points as given.
+      yerr: [plus, or [minus, plus], per point] draws vertical error bars (None = no bar).
+      hollow: True draws each marker as a native ring (white inside, the series colour round it)
+      instead of a chart marker, because LibreOffice drops the outline of a white chart marker.
+      context: True puts the series (point clouds) in a chart BEHIND the others, so its markers
+      never cover their lines (LibreOffice paints every marker over every line).
+      end_label: text set in the margin right of the line's last point, nudged clear of other end
+      labels: give a `layout` that leaves room (width below 0.905).
+    reference_line: {value, label, axis="y", dash, color, weight}: a line across the plot at an
+      axis value (`reference_line_at`).
     x_axis / y_axis: dicts lo, hi, major, fmt (number format, e.g. "yyyy" for dates given as
       `serial`), log (base, e.g. 10 or 60: native logarithmic axis via c:logBase), grid, labels.
     Returns a Plot for native overlays."""
+    behind = [s for s in series if s.get("context")]
+    if behind and len(behind) < len(series):
+        # LibreOffice paints every series' markers over every series' lines, so context points
+        # cover the lines; a second chart in the same plot area keeps them behind (task 0023)
+        chart_xy(slide, bx, [{k: v for k, v in s.items() if k != "context"} for s in behind],
+                 x_axis, y_axis, layout=layout, name=f"{name}-context")
+        hidden = {"grid": False, "line": False, "labels": False}
+        return chart_xy(slide, bx, [s for s in series if not s.get("context")],
+                        {**x_axis, **hidden}, {**y_axis, **hidden}, layout=layout, name=name,
+                        reference_line=reference_line)
     bands = [s for s in series if "band" in s]
     series = [s for s in series if "band" not in s]
+    x_axis = snap_year_axis(x_axis)
+    prepared = []
+    for s in series:
+        s = dict(s)
+        if s.get("model") and "color" not in s:  # a model id's colour (tokens roles.models)
+            s["color"] = brand.model_color(s["model"])
+        if s.get("step"):
+            original = len(s["points"])
+            s["points"], idx = _stairs(list(s["points"]), s.get("extend_to"))
+            keep = set(idx.values())
+            s["_corners"] = [i for i in range(len(s["points"])) if i not in keep]
+            if s.get("yerr"):
+                ye = [None] * len(s["points"])
+                for i, e in enumerate(s["yerr"][:original]):
+                    ye[idx[i]] = e
+                s["yerr"] = ye
+            s["labels"] = {idx[int(i)]: v for i, v in (s.get("labels") or {}).items()}
+            s["label_pos"] = {idx[int(i)]: v for i, v in (s.get("label_pos") or {}).items()}
+            s["line"] = True
+        prepared.append(s)
+    series = prepared
     cd = XyChartData()
     longest = max(len(s["points"]) for s in series)
     for s in series:
@@ -1232,6 +1619,8 @@ def chart_xy(
         else:
             ser.format.line.fill.background()
         m = s.get("marker", "circle" if not s.get("line") else None)
+        if s.get("hollow"):
+            m = None
         ser.marker.style = markers[m]
         if m:
             ser.marker.size = int(s.get("size", 6))
@@ -1242,6 +1631,15 @@ def chart_xy(
                 _set_line(ser.marker, mline, 1.5)
             else:
                 ser.marker.format.line.fill.background()
+        for i in s.get("_corners", []):  # a step's corners and its hold are not data points
+            ser.points[i].marker.style = XL_MARKER_STYLE.NONE
+        if s.get("yerr"):
+            errs = []
+            for e in s["yerr"]:
+                e = 0 if e is None else e
+                errs.append(tuple(e) if isinstance(e, (list, tuple)) else (e, e))
+            errs += [(0, 0)] * (longest - len(errs))
+            _error_bars(ser, [p for _, p in errs], [m for m, _ in errs], col)
         for i, content in (s.get("labels") or {}).items():
             _label_point(
                 ser.points[i], content, pos[(s.get("label_pos") or {}).get(i, "above")]
@@ -1249,9 +1647,25 @@ def chart_xy(
     xr = (x_axis.get("lo"), x_axis.get("hi"))
     yr = (y_axis.get("lo"), y_axis.get("hi"))
     plot = Plot(gf, layout, xr, yr, bool(x_axis.get("log")), bool(y_axis.get("log")))
+    for si, s_ in enumerate(series):  # hollow markers: native rings (see `hollow` above)
+        if s_.get("hollow"):
+            d = int(s_.get("size", 7) * PT)
+            for i, (px, py) in enumerate(s_["points"]):
+                if i in set(s_.get("_corners", [])):
+                    continue
+                cxp, cyp = plot.pt(px, py)
+                box(slide, cxp - d // 2, cyp - d // 2, d, d, BG, shape=MSO_SHAPE.OVAL,
+                    outline=s_.get("color", NAVY), weight=s_.get("ring", 1.75),
+                    name=f"{name}-ring-{si}-{i}")
     for j, b in enumerate(bands):
         band_shape(slide, plot, b["band"], b.get("color", NAVY), b.get("opacity", 0.18),
                    name=f"{name}-band-{j}")
+    ends = [(s["points"][-1][1], s["end_label"], s.get("color", NAVY))
+            for s in series if s.get("end_label")]
+    if ends:
+        gutter_labels(slide, plot, ends, name=f"{name}-end")
+    if reference_line:  # the x-axis ticks are under the plot: a vertical line's label goes inside
+        reference_line_at(slide, plot, **{"label_pos": "top", **reference_line})
     return plot
 
 
@@ -1287,9 +1701,11 @@ def chart_line(
     y_axis,
     layout=(0.075, 0.03, 0.905, 0.86),
     name="chart",
+    reference_line=None,
 ):
     """Category line chart (evenly spaced periods). series: dicts name, values (None = gap),
-    color, width, dash, marker, labels {index: str}, label_pos. y_axis as in chart_xy."""
+    color, width, dash, marker, labels {index: str}, label_pos. y_axis as in chart_xy.
+    reference_line: a line at a y value, as for chart_xy."""
     cd = CategoryChartData()
     cd.categories = categories
     for s in series:
@@ -1324,9 +1740,19 @@ def chart_line(
         ser.marker.format.fill.solid()
         ser.marker.format.fill.fore_color.rgb = col
         ser.marker.format.line.fill.background()
+        if s.get("yerr"):
+            errs = []
+            for e in s["yerr"]:
+                e = 0 if e is None else e
+                errs.append(tuple(e) if isinstance(e, (list, tuple)) else (e, e))
+            errs += [(0, 0)] * (longest - len(errs))
+            _error_bars(ser, [p for _, p in errs], [m for m, _ in errs], col)
         for i, content in (s.get("labels") or {}).items():
             _label_point(ser.points[i], content, XL_LABEL_POSITION.ABOVE)
-    return Plot(gf, layout, (0, len(categories)), (y_axis.get("lo"), y_axis.get("hi")))
+    result = Plot(gf, layout, (0, len(categories)), (y_axis.get("lo"), y_axis.get("hi")))
+    if reference_line:
+        reference_line_at(slide, result, **{"axis": "y", **reference_line})
+    return result
 
 
 def chart_bar(
@@ -1345,23 +1771,42 @@ def chart_bar(
     overlap=None,
     layout=(0.2, 0.02, 0.72, 0.94),
     name="chart",
-    cat_size=11,
-    label_size=11,
+    cat_size=None,
+    label_size=None,
     show_cat=True,
+    highlight=None,
+    reference_line=None,
 ):
     """Clustered or stacked bar/column chart with value labels.
 
     series: [(name, values, color)] or [(name, values, color, texture)] (TEXTURES; default
-    solid); colors: optional per-point overrides for the first series ({index: RGBColor or
-    (RGBColor, texture)}, e.g. the one solid orange bar among faded ones). label_fmt: number format of value labels;
+    solid), one colour and texture per series; colors: per-point overrides, either {index:
+    RGBColor or (RGBColor, texture)} for the first series (e.g. the one solid orange bar among
+    faded ones) or {series name or index: {point index or category: RGBColor or (RGBColor,
+    texture)}} for any series. highlight: [{series, category, color=ORANGE, texture="solid"}]
+    recolours single bars by name (series: name or index; category: name or index), so "orange
+    the worst model" is one line. reference_line: {value, label, dash, color, weight, axis}, a
+    line across the plot at a value of the value axis (see `reference_line`).
+    label_fmt: number format of value labels;
     label_text: {(series_index, point_index): str or (str, RGBColor)} custom label text
     ("~1,200", "3–6", ("0", ORANGE)).
     overlap 100 with a grey first series draws a "track" behind the values (0–100% rows).
     value_axis: dict lo, hi, major, fmt, grid, labels. Horizontal charts list categories top-down.
+    cat_size / label_size: the `chart_label` role unless given.
     Returns a Plot (category index 0..n along the category axis)."""
+    cat_size = cat_size or _tp("chart_label")
+    label_size = label_size or _tp("chart_label")
+    if reference_line and reference_line.get("label") and horizontal:
+        lx, ly, lw, lh = layout  # room under the plot for the line's label
+        layout = (lx, ly, lw, min(lh, 0.91))
     cd = CategoryChartData()
     cd.categories = categories
     series = [tuple(sr) + ("solid",) * (4 - len(sr)) for sr in series]
+    if len({tuple(sr[2]) for sr in series}) > 1 and len({sr[3] for sr in series} - {"solid"}) >= 1:
+        NOTES.append(
+            "encoding_mixed: the series differ by colour and by texture; pick one (`encoding: color` "
+            "is the default, textures only when asked)"
+        )
     for nm, vals, _, _t in series:
         cd.add_series(nm, vals)
     kind = {
@@ -1397,14 +1842,14 @@ def chart_bar(
         ch.category_axis.reverse_order = True
         # with reversed categories the value axis must cross at the maximum to stay at the bottom
         crosses = ch.value_axis._element  # noqa: F841  (labels are hidden by default)
+    per_point = _bar_point_colors(categories, series, colors, highlight)
     for si, ((nm, vals, col, tex), ser) in enumerate(zip(series, plot.series)):
         texture(ser.format, tex, col)
         ser.invert_if_negative = False
-        if si == 0 and colors:
-            for i, c in colors.items():
-                # RGBColor is itself a tuple subclass: test for it first (library v2 fix)
-                c, t = (c, "solid") if isinstance(c, RGBColor) else c
-                texture(ser.points[i].format, t, c)
+        for i, c in per_point.get(si, {}).items():
+            # RGBColor is itself a tuple subclass: test for it first (library v2 fix)
+            c, t = (c, "solid") if isinstance(c, RGBColor) else c
+            texture(ser.points[i].format, t, c)
         on_dark = stacked and tex == "solid"
         if labels and (labels is True or si in labels):
             dls = ser.data_labels
@@ -1431,12 +1876,81 @@ def chart_bar(
                     else XL_LABEL_POSITION.CENTER,
                 )
     vr = (va.get("lo", 0), va.get("hi", 1))
-    return Plot(
+    result = Plot(
         gf,
         layout,
         vr if horizontal else (0, len(categories)),
         (0, len(categories)) if horizontal else vr,
     )
+    if reference_line:
+        reference_line_at(slide, result, **{"axis": "x" if horizontal else "y", **reference_line})
+    return result
+
+
+def _bar_point_colors(categories, series, colors, highlight):
+    """{series index: {point index: colour or (colour, texture)}} from `colors` and `highlight`."""
+    names = [s[0] for s in series]
+
+    def sidx(ref):
+        if isinstance(ref, int) and not isinstance(ref, bool) and 0 <= ref < len(names):
+            return ref
+        if ref in names:
+            return names.index(ref)
+        raise ValueError(f"chart_bar: no series {ref!r} (series: {names})")
+
+    def pidx(ref):
+        if isinstance(ref, int) and not isinstance(ref, bool) and 0 <= ref < len(categories):
+            return ref
+        if ref in list(categories):
+            return list(categories).index(ref)
+        raise ValueError(f"chart_bar: no category {ref!r} (categories: {list(categories)})")
+
+    out: dict[int, dict[int, object]] = {}
+    for k, v in (colors or {}).items():
+        if isinstance(v, dict):  # {series: {point: colour}}
+            for p_, c in v.items():
+                out.setdefault(sidx(k), {})[pidx(p_)] = c
+        else:  # {point: colour}: the first series (kept from 1.x)
+            out.setdefault(0, {})[pidx(k)] = v
+    for h in highlight or []:
+        out.setdefault(sidx(h["series"]), {})[pidx(h["category"])] = (
+            h.get("color", ORANGE), h.get("texture", "solid"))
+    return out
+
+
+def reference_line_at(slide, plot, value, label=None, axis="y", dash=True, color=None,
+                      weight=2.0, label_size=13, label_pos=None, name="reference-line"):
+    """A reference line across a chart's plot area at `value` of one axis ("y": a horizontal line
+    at a y value; "x": a vertical line at an x value), with an optional label, on a halo so a bar
+    never hides it. A vertical line's label sits "bottom" (centred under the plot, where a
+    horizontal bar chart has no tick labels; the default) or "top" (inside the plot, right of the
+    line); a horizontal line's label sits above its right end. The line is drawn from the chart's
+    own Plot geometry, so it stays on the value when the axis changes."""
+    color = color or NAVY
+    if axis not in ("x", "y"):
+        raise ValueError(f"reference_line axis must be 'x' or 'y', not {axis!r}")
+    if axis == "x":
+        px = plot.x(value)
+        line(slide, px, plot.top, px, plot.top + plot.height, color, weight, dash=dash, name=name)
+        if label and (label_pos or "bottom") == "bottom":
+            w = int(2.4 * IN)
+            tb = text(slide, px - w // 2, plot.top + plot.height + int(0.03 * IN), w,
+                      int(0.28 * IN), label, label_size, color, bold=True, align=PP_ALIGN.CENTER,
+                      name=f"{name}-label")
+            halo(tb)
+        elif label:
+            tb = text(slide, px + int(0.08 * IN), plot.top, int(2.4 * IN), int(0.3 * IN), label,
+                      label_size, color, bold=True, name=f"{name}-label")
+            halo(tb)
+    else:
+        py = plot.y(value)
+        line(slide, plot.left, py, plot.left + plot.width, py, color, weight, dash=dash, name=name)
+        if label:
+            tb = text(slide, plot.left + plot.width - int(2.4 * IN), py - int(0.3 * IN),
+                      int(2.4 * IN), int(0.28 * IN), label, label_size, color, bold=True,
+                      align=PP_ALIGN.RIGHT, name=f"{name}-label")
+            halo(tb)
+    return plot
 
 
 def _legend_item_w(kind, t, size):
@@ -1444,8 +1958,9 @@ def _legend_item_w(kind, t, size):
     return int(mw * IN), int(len(t) * size * 0.52 * PT) + int(0.1 * IN)
 
 
-def legend_rows(items, size=10, max_w=None):
+def legend_rows(items, size=None, max_w=None):
     """How many rows `legend_line` needs for items within max_w (1 when max_w is None)."""
+    size = size or _tp("chart_label")
     if not max_w or not items:
         return 1
     per = max(1, max_w // _legend_cell(items, size))
@@ -1455,8 +1970,11 @@ def legend_rows(items, size=10, max_w=None):
 def _legend_cell(items, size):
     """The one cell width every item of a legend gets (components 1.4.0: legends are a table of
     equidistant cells, the same system as the `SOURCES` footer): the widest item plus a gap."""
-    return max(sum(_legend_item_w(k, t, size)) for k, _, t in items) + int(0.22 * IN)
+    return max(sum(_legend_item_w(it[0], it[2], size)) + (LEGEND_LOGO_W if len(it) > 3 and it[3] else 0)
+               for it in items) + int(0.22 * IN)
 
+
+LEGEND_LOGO_W = int(0.26 * IN)  # room a legend item's provider logo takes between swatch and text
 
 LEGEND_ROW = brand.size(
     "legend_row_pitch"
@@ -1478,15 +1996,22 @@ def _swatch(slide, x, cy, kind, col, name):
     return int(0.36 * IN)
 
 
-def legend_line(slide, x, y, items, size=10, name="legend", max_w=None):
-    """Native boxless legend, at the bottom of a chart (chart_slide places it): [(kind, color, text)] with kind "dot", "region" (swatch of a `region`),
+def legend_line(slide, x, y, items, size=None, name="legend", max_w=None, upto=None):
+    """Native boxless legend, at the bottom of a chart (chart_slide places it): [(kind, color, text)]
+    (or [(kind, color, text, logo)]: a provider logo path, drawn left of the text) with kind "dot", "region" (swatch of a `region`),
     "line", "dash", "bar" (solid swatch) or a texture name ("hatched", "faded"…) for a textured
     swatch matching the bars. Items sit in equidistant cells (one width, the widest item's), left
-    to right, wrapping to a new row past max_w (EMU), so a legend reads as a table."""
+    to right, wrapping to a new row past max_w (EMU), so a legend reads as a table. upto: draw
+    only the first n items, in the cells the full legend gives them (a legend that grows with the
+    builds never moves an item or its room)."""
+    size = size or _tp("chart_label")
     cell = _legend_cell(items, size) if items else 0
     per = max(1, max_w // cell) if max_w and cell else len(items) or 1
     x0, cx = x, x
-    for i, (kind, col, t) in enumerate(items):
+    for i, (kind, col, t, *extra) in enumerate(items):
+        if upto is not None and i >= upto:
+            break
+        lg = extra[0] if extra else None  # 4th item: a provider logo (path), drawn left of the text
         if i and i % per == 0:
             cx, y = x0, y + int(size * LEGEND_ROW * PT)
         cell_x = cx
@@ -1548,6 +2073,10 @@ def legend_line(slide, x, y, items, size=10, name="legend", max_w=None):
                 name=f"{name}-{i}-m",
             )
             mw = int(0.36 * IN)
+        if lg:
+            logo(slide, lg, cx + mw, y - int(0.01 * IN), h=int(size * 1.35 * PT),
+                 name=f"{name}-{i}-logo", role="label")
+            mw += LEGEND_LOGO_W
         tw = int(len(t) * size * 0.52 * PT) + int(0.1 * IN)
         text(
             slide,
@@ -1812,7 +2341,7 @@ def callout(
     name=None,
     leader=True,
     provider=None,
-    ground="fill",
+    ground="halo",
 ):
     """A labelled point (a milestone label): a bold head and optional grey second line
     at label_at (EMU; top-left corner, or top-right when align="right"), on a ground of the slide
@@ -1820,10 +2349,10 @@ def callout(
     (EMU, from Plot.pt) to the nearest edge of the label. Use instead of a data label when the
     label must sit away from crowded data. provider: the model's developer ("OpenAI",
     "Anthropic"…): its logo sits left of the label (charts that label models always pass it).
-    ground: "fill" (slide-background ground, over context points) or "halo" (no box: a glow
-    behind the letters, for a label set inside a hatched `region`)."""
+    ground: "halo" (default since 1.8.0: no box, a glow behind the letters, which suits labels on
+    charts and inside a hatched `region`) or "fill" (a slide-background box, over context points)."""
     w = int(
-        max(len(head) * size * 0.58, len(sub or "") * (size - 1) * 0.53) * PT
+        max(text_width(head, size, True), text_width(sub or "", size - 1, False))
     ) + int(0.08 * IN)
     h = int((2.5 if sub else 1.3) * size * PT)
     x, y = label_at
@@ -1983,6 +2512,12 @@ def quote_slide(
 
 
 # ================================================================ diagrams
+def room_scale(size):
+    """True for a lecture-room scale ("room"), False for "standard"; None follows the deck's scale
+    (`deck.yaml scale:`). Anything else is an error. (Sizes come from `cx.type(role)`.)"""
+    return (_sc(size) or brand.SCALE) == "room"
+
+
 def chain(
     slide,
     bx,
@@ -1992,14 +2527,21 @@ def chain(
     box_h=int(0.62 * IN),
     name="chain",
     numbered=True,
+    size=None,
 ):
     """Step boxes left to right, joined by arrows: navy filled boxes with white text, the key
     step(s) orange; each box carries a one-line description (and optional date) beneath it.
 
     steps_: [dict(title, detail=None, date=None, key=False, muted=False)]; upto: steps drawn
     (builds). muted: a context step (navy 14% ground, navy text), e.g. "how it used to work".
-    bx: (x, y, w, h) — boxes at the top of the box, descriptions under them."""
+    bx: (x, y, w, h) — boxes at the top of the box, descriptions under them.
+    size: "standard" or "room" (taller boxes), None = the deck's scale; titles are the `head` role,
+    details `body_small`."""
     x, y, w, h = bx
+    rm = room_scale(size)
+    t_pt, d_pt, c_pt = _tp("head", size), _tp("body_small", size), _tp("caption", size)
+    if rm:
+        box_h = max(box_h, int(0.95 * IN))
     n = len(steps_)
     gap = int(0.38 * IN)
     bw = (w - (n - 1) * gap) // n
@@ -2014,7 +2556,8 @@ def chain(
                 yy,
                 bw,
                 st["date"],
-                ORANGE if st.get("key") else LABEL,
+                key_color if st.get("key") else LABEL,
+                size=c_pt,
                 name=f"{name}-{i}-date",
             )
             yy += int(0.28 * IN)
@@ -2037,7 +2580,7 @@ def chain(
             bw - int(0.2 * IN),
             box_h,
             head,
-            12,
+            t_pt,
             NAVY if muted else WHITE,
             bold=True,
             anchor=MSO_ANCHOR.MIDDLE,
@@ -2052,7 +2595,7 @@ def chain(
                 bw,
                 h - (yy - y) - box_h - int(0.12 * IN),
                 st["detail"],
-                11,
+                d_pt,
                 LABEL,
                 name=f"{name}-{i}-detail",
             )
@@ -2072,21 +2615,29 @@ def chain(
 
 
 def compare(
-    slide, bx, columns, upto=None, name="compare", value_w=int(1.35 * IN), value_size=20
+    slide, bx, columns, upto=None, name="compare", value_w=int(1.35 * IN), value_size=None,
+    size=None,
 ):
     """Two or three columns side by side. columns: [dict(head, sub=None, accent=NAVY, items=
     [(value, text, source_label)])]; each column: a coloured caps head with a 2 pt rule, then
     rows of a bold value (display-font 20 pt) and its explanation, separated by hairlines. source_label
     is a short grey tag ("Publisher, Sep 2026"); the full source still goes in the footer.
-    upto: columns drawn (builds). value_w / value_size: width and size of the value column."""
+    upto: columns drawn (builds). value_w / value_size: width and size of the value column.
+    size: "standard" or "room", None = the deck's scale (explanations `body`, values `numeral`, heads
+    and tags `caption`, sub lines `body_small`)."""
     x, y, w, h = bx
+    rm = room_scale(size)
+    t_pt, h_pt, s_pt, tag_pt = _tp("body", size), _tp("caption", size), _tp("body_small", size), _tp("caption", size)
+    value_size = value_size or _tp("numeral", size)
+    if rm:
+        value_w = max(value_w, int(1.75 * IN))
     n = len(columns)
     gap = int(0.45 * IN)
     cw = (w - (n - 1) * gap) // n
     for c, col in enumerate(columns[: upto or n]):
         cx = x + c * (cw + gap)
         acc = col.get("accent", NAVY)
-        label(slide, cx, y, cw, col["head"], acc, size=10.5, name=f"{name}-{c}-head")
+        label(slide, cx, y, cw, col["head"], acc, size=h_pt, name=f"{name}-{c}-head")
         rule(slide, cx, y + int(0.3 * IN), cw, acc, 2.0, name=f"{name}-{c}-rule")
         yy = y + int(0.42 * IN)
         if col.get("sub"):
@@ -2097,7 +2648,7 @@ def compare(
                 cw,
                 int(0.3 * IN),
                 col["sub"],
-                11,
+                s_pt,
                 LABEL,
                 name=f"{name}-{c}-sub",
             )
@@ -2113,7 +2664,7 @@ def compare(
                 cx,
                 yy + int(0.06 * IN),
                 vw,
-                int(0.45 * IN),
+                int(0.5 * IN) if rm else int(0.45 * IN),
                 value,
                 value_size,
                 acc,
@@ -2127,20 +2678,20 @@ def compare(
                 cw - vw,
                 rh - int(0.36 * IN),
                 expl,
-                12,
+                t_pt,
                 NAVY,
                 name=f"{name}-{c}-{i}-t",
             )
             if tag:
-                tl = math.ceil(len(expl) * 12 * 0.5 * PT / (cw - vw))
+                tl = math.ceil(len(expl) * t_pt * 0.5 * PT / (cw - vw))
                 text(
                     slide,
                     cx + vw,
-                    yy + int(0.1 * IN) + int(tl * 12 * 1.3 * PT),
+                    yy + int(0.1 * IN) + int(tl * t_pt * 1.3 * PT),
                     cw - vw,
                     int(0.24 * IN),
                     tag,
-                    9.5,
+                    tag_pt,
                     MUTED,
                     name=f"{name}-{c}-{i}-s",
                 )
@@ -2149,11 +2700,16 @@ def compare(
             yy += rh
 
 
-def cards(slide, bx, items, upto=None, name="cards", accent=None):
+def cards(slide, bx, items, upto=None, name="cards", accent=None, size=None):
     """Numbered cards in a row: 01, 02… in display-font, a hairline, a bold head (12 pt) and a short
     text (11 pt). items: [(head, text)] or [(head, text, key)] — key cards take the orange number
-    and rule. accent: index of the card to highlight (alternative to key). upto: cards drawn."""
+    and rule. accent: index of the card to highlight (alternative to key). upto: cards drawn.
+    size: "standard" or "room", None = the deck's scale (numbers `numeral`, heads `head`, text
+    `body_small`)."""
     x, y, w, h = bx
+    rm = room_scale(size)
+    n_pt, h_pt, b_pt = _tp("numeral", size), _tp("head", size), _tp("body_small", size)
+    off = (0.5, 0.62) if rm else (0.36, 0.46)
     n = len(items)
     gap = int(0.3 * IN)
     cw = (w - (n - 1) * gap) // n
@@ -2169,7 +2725,7 @@ def cards(slide, bx, items, upto=None, name="cards", accent=None):
             cw,
             int(0.32 * IN),
             f"{i + 1:02d}",
-            15,
+            n_pt,
             col,
             font=DISPLAY,
             name=f"{name}-{i}-n",
@@ -2177,7 +2733,7 @@ def cards(slide, bx, items, upto=None, name="cards", accent=None):
         rule(
             slide,
             cx,
-            y + int(0.36 * IN),
+            y + int(off[0] * IN),
             cw,
             col if key else RULE,
             1.5 if key else 0.75,
@@ -2186,26 +2742,29 @@ def cards(slide, bx, items, upto=None, name="cards", accent=None):
         text(
             slide,
             cx,
-            y + int(0.46 * IN),
+            y + int(off[1] * IN),
             cw,
-            h - int(0.46 * IN),
+            h - int(off[1] * IN),
             [
-                [{"t": head, "bold": True, "size": 12}],
-                [{"t": body, "size": 11, "color": LABEL}],
+                [{"t": head, "bold": True, "size": h_pt}],
+                [{"t": body, "size": b_pt, "color": LABEL}],
             ],
-            12,
+            h_pt,
             NAVY,
             name=f"{name}-{i}-t",
         )
 
 
 def stat_in_context(
-    slide, bx, value, what, bars, note=None, name="stat", value_color=ORANGE
+    slide, bx, value, what, bars, note=None, name="stat", value_color=ORANGE,
+    disp_w=int(0.8 * IN), pitch=int(0.42 * IN), lab_w=int(1.4 * IN),
 ):
     """A number never stands alone: the value (display-font 40 pt) and what it measures, then the
     comparison it lives in as proportional native bars — e.g. 26% now against ~1% in March.
     bars: [(label, number, display, highlight)] drawn top-down on a common scale (max = largest
-    number); the highlighted bar is orange, the rest grey. note: scope line beneath."""
+    number); the highlighted bar is orange, the rest grey. note: scope line beneath.
+    disp_w: width reserved for the number after each bar; pitch: bar spacing; lab_w: label column
+    (inches in slides.yaml)."""
     x, y, w, h = bx
     text(
         slide,
@@ -2233,10 +2792,10 @@ def stat_in_context(
     )
     top = y + int(1.35 * IN)
     mx = max(b[1] for b in bars) or 1
-    lw = int(1.4 * IN)
-    bw = w - lw - int(0.75 * IN)
+    lw = lab_w
+    bw = w - lw - disp_w + int(0.05 * IN)  # 0.75 in left of the bars at the default disp_w
     for i, (lab, num, disp, hi) in enumerate(bars):
-        by = top + i * int(0.42 * IN)
+        by = top + i * pitch
         text(
             slide,
             x,
@@ -2263,7 +2822,7 @@ def stat_in_context(
             slide,
             x + lw + ww + int(0.08 * IN),
             by,
-            int(0.8 * IN),
+            disp_w,
             int(0.3 * IN),
             disp,
             11,
@@ -2276,7 +2835,7 @@ def stat_in_context(
         text(
             slide,
             x,
-            top + len(bars) * int(0.42 * IN) + int(0.1 * IN),
+            top + len(bars) * pitch + int(0.1 * IN),
             w,
             int(0.4 * IN),
             note,
@@ -2321,6 +2880,7 @@ def timeline(
     tick_fmt=None,
     desc_w=int(2.1 * IN),
     walk=None,
+    axis_break=None,
 ):
     """Events on one horizontal axis, revealed in order (fixed geometry across builds).
 
@@ -2338,6 +2898,11 @@ def timeline(
       stagger crowded callouts. walk: index of the current event for walk mode — earlier events
       stay small and grey (marker + label only), the current one is orange with its full callout,
       later ones are not drawn; `walk_slides` makes one slide per event this way.
+    Per event, also: w (EMU: widen one event's text), planned: True (a hollow dashed marker and
+    stem, muted text: not yet happened), date_side "above" (with side "below": the date sits above
+    the axis at the marker and the details below). axis_break: [at, ...] positions where the axis
+    is broken (a gap with two slashes: a to-scale section beside a compressed one). span may carry
+    intensity 0..1 (the band's tint; default 1). axis_y: inches in slides.yaml.
     Returns the position function at → x (EMU)."""
     x, y, w, h = bx
     ay = axis_y if axis_y is not None else y + h // 2
@@ -2374,6 +2939,13 @@ def timeline(
 
         ats = [e["at"] for e in events]
     line(slide, x, ay, x + w, ay, NAVY, 2.0, name=f"{name}-axis")
+    for k, bv in enumerate(axis_break or []):
+        bxp = pos(bv)
+        g = int(0.14 * IN)
+        box(slide, bxp - g, ay - int(0.1 * IN), 2 * g, int(0.2 * IN), BG, name=f"{name}-break-{k}")
+        for sgn, off in ((0, -g // 2), (1, g // 2)):
+            line(slide, bxp + off - int(0.04 * IN), ay + int(0.1 * IN), bxp + off + int(0.04 * IN),
+                 ay - int(0.1 * IN), NAVY, 1.25, name=f"{name}-break-{k}-{sgn}")
     for i, (tv, tt) in enumerate(ticks or []):
         tx = pos(tv)
         line(
@@ -2404,13 +2976,14 @@ def timeline(
     if span and shown >= span.get("show_from", 1):
         a, b = pos(span["a"]), pos(span["b"])
         col = span.get("color", ORANGE)
+        fillc = tint(col, 100 * span.get("intensity", 1.0))
         box(
             slide,
             a,
             ay - int(0.07 * IN),
             b - a,
             int(0.14 * IN),
-            col,
+            fillc,
             name=f"{name}-span",
         )
         sy = (
@@ -2442,14 +3015,21 @@ def timeline(
         else:
             col = ORANGE if ev.get("key") else NAVY
         above = ev.get("side", "above") == "above"
-        dot(
-            slide,
-            ex,
-            ay,
-            int((0.12 if past else 0.16) * IN),
-            col,
-            name=f"{name}-{i}-dot",
-        )
+        planned = bool(ev.get("planned")) and walk is None
+        if planned:
+            col = MUTED
+            d_ = int(0.16 * IN)
+            box(slide, ex - d_ // 2, ay - d_ // 2, d_, d_, BG, shape=MSO_SHAPE.OVAL, outline=col,
+                dash="dash", weight=1.5, name=f"{name}-{i}-dot")
+        else:
+            dot(
+                slide,
+                ex,
+                ay,
+                int((0.12 if past else 0.16) * IN),
+                col,
+                name=f"{name}-{i}-dot",
+            )
         lift = ev.get("lift", 0)
         stem = int(0.32 * IN) + lift
         tx = ex - int(0.05 * IN) + ev.get("dx", 0)
@@ -2457,7 +3037,11 @@ def timeline(
         paras = []
         if past:
             ev = {"label": ev["label"], "date": ev.get("date")}
-        if ev.get("date"):
+        if ev.get("date") and ev.get("date_side") == "above" and not above:
+            text(slide, ex - int(0.05 * IN) + ev.get("dx", 0), ay - int(0.4 * IN), tw, int(0.25 * IN),
+                 ev["date"].upper(), 9.5, col if col != NAVY else LABEL, bold=True, spacing=1.0,
+                 anchor=MSO_ANCHOR.BOTTOM, name=f"{name}-{i}-date")
+        elif ev.get("date"):
             paras.append(
                 [
                     {
@@ -2491,6 +3075,7 @@ def timeline(
                 ay - int(0.1 * IN),
                 GREY_LINE,
                 0.75,
+                dash=planned,
                 name=f"{name}-{i}-stem",
             )
             text(
@@ -2514,6 +3099,7 @@ def timeline(
                 ay + stem,
                 GREY_LINE,
                 0.75,
+                dash=planned,
                 name=f"{name}-{i}-stem",
             )
             text(
@@ -2663,6 +3249,23 @@ def section_divider(
 
 
 # ================================================================ agent grid
+def agent_grid_geometry(bx, n, cols=None, legend=False):
+    """(cols, rows, cell) an `agent_grid` of n squares takes in bx, without drawing: the layout a
+    caller needs to place bubbles or labels first."""
+    x, y, w, h = bx
+    if legend:
+        h = h - int(0.4 * IN)
+    if cols is None:
+        best = (0, 1)
+        for c in range(1, n + 1):
+            cell_ = min(w / c, h / math.ceil(n / c))
+            if cell_ > best[0]:
+                best = (cell_, c)
+        cols = best[1]
+    rows = math.ceil(n / cols)
+    return dict(cols=cols, rows=rows, cell=min(w / cols, h / rows))
+
+
 def agent_grid(
     slide,
     bx,
@@ -2676,6 +3279,8 @@ def agent_grid(
     legend=None,
     bubbles=None,
     name="grid",
+    blocks=None,
+    total=None,
 ):
     """Many small native squares, one per agent (the huggingface.wtf grid): each square sized by
     activity, coloured by its state at time step `t`, all in a fixed grid so every build step
@@ -2693,20 +3298,19 @@ def agent_grid(
     bubbles: [dict(agent=index, text=…, who=optional caption, side="auto"|"left"|"right")]: a
       speech bubble whose tail points at that agent's square, which is ringed in the accent. The
       bubble sits on the side with more room, clamped inside the slide.
-    Returns dict(cols, rows, cell, x0, y0, counts={state: n}, center=f(i) → (x, y) EMU)."""
+    blocks: [(state, share)] instead of `agents`: `total` squares (default 100) split by share, in
+    order (a population drawn as shares: 60% one state, 40% another).
+    Returns dict(cols, rows, cell, x0, y0, counts={state: n}, center=f(i) → (x, y) EMU).
+    `agent_grid_geometry` gives cols/rows/cell before anything is drawn."""
     x, y, w, h = bx
+    if blocks:
+        tot = total or 100
+        agents = [{"state": st} for st, share in blocks for _ in range(round(share * tot))]
     if legend:
         h = h - int(0.4 * IN)
     n = len(agents)
-    if cols is None:
-        best = (0, 1)
-        for c in range(1, n + 1):
-            cell_ = min(w / c, h / math.ceil(n / c))
-            if cell_ > best[0]:
-                best = (cell_, c)
-        cols = best[1]
-    rows = math.ceil(n / cols)
-    cell = min(w / cols, h / rows)
+    g = agent_grid_geometry((x, y, w, h), n, cols)
+    cols, rows, cell = g["cols"], g["rows"], g["cell"]
     x0 = x + (w - cols * cell) / 2
     y0 = y + (h - rows * cell) / 2
     counts = {}
@@ -2772,14 +3376,19 @@ def agent_grid(
 
 
 def speech_bubble(
-    slide, at, content, who=None, ring=None, side="auto", w=int(3.3 * IN), name="bubble"
+    slide, at, content, who=None, ring=None, side="auto", w=int(3.3 * IN), name="bubble",
+    size=None, within=None, translated=False,
 ):
     """A speech bubble (white, ink outline, rounded) whose tail points at `at` (x, y EMU): what
     one agent or person said, quoted. who: a small caps caption above the words. ring: draw an
     accent ring of this side around the speaker's mark. side: "auto" picks the side of `at` with
-    more room."""
+    more room. size: type size (default 13, 11.5 for long quotes). within: (x, y, w, h) EMU the
+    bubble stays inside (default the content area). translated: a non-verbatim line (a translation
+    or paraphrase): shown without quotation marks, in a regular (not italic) face, with a muted
+    tag "(translation)" after the speaker caption."""
     ax, ay = at
-    size = 13 if len(content) < 90 else 11.5
+    wx, wy, ww, wh = within or (X0, Y0, X1 - X0, Y1 - Y0)
+    size = size or (13 if len(content) < 90 else 11.5)
     n = text_lines(content, size, w - int(0.36 * IN))
     n = text_lines(content, size, w - int(0.5 * IN))
     h = int((n * size * 1.3 + (14 if who else 0)) * PT) + int(0.42 * IN)
@@ -2787,10 +3396,10 @@ def speech_bubble(
         side = "left" if ax > (X0 + X1) / 2 else "right"
     off = int(0.45 * IN)
     bx_ = ax - off - w if side == "left" else ax + off
-    bx_ = max(X0, min(bx_, X1 - w))
-    by_ = max(Y0, min(ay - h - int(0.35 * IN), Y1 - h))
-    if by_ + h > ay - int(0.1 * IN) and ay - h - int(0.35 * IN) < Y0:
-        by_ = min(ay + int(0.35 * IN), Y1 - h)
+    bx_ = max(wx, min(bx_, wx + ww - w))
+    by_ = max(wy, min(ay - h - int(0.35 * IN), wy + wh - h))
+    if by_ + h > ay - int(0.1 * IN) and ay - h - int(0.35 * IN) < wy:
+        by_ = min(ay + int(0.35 * IN), wy + wh - h)
     sh = slide.shapes.add_shape(
         MSO_SHAPE.ROUNDED_RECTANGULAR_CALLOUT,
         Emu(int(bx_)),
@@ -2810,7 +3419,8 @@ def speech_bubble(
     pad = int(0.24 * IN)
     ty = by_ + pad
     if who:
-        label(slide, bx_ + pad, ty, w - 2 * pad, who, SOFT, size=8.5, name=f"{name}-who")
+        label(slide, bx_ + pad, ty, w - 2 * pad,
+              who + ("  (translation)" if translated else ""), SOFT, size=8.5, name=f"{name}-who")
         ty += int(14 * PT)
     text(
         slide,
@@ -2818,7 +3428,7 @@ def speech_bubble(
         ty,
         w - 2 * pad,
         h - (ty - by_) - pad // 2,
-        [[{"t": f"“{content}”", "italic": True}]],
+        [[{"t": content if translated else f"“{content}”", "italic": not translated}]],
         size,
         NAVY,
         line=1.12,
@@ -2846,6 +3456,9 @@ BRAND_DARK = brand.color("dark_ground")  # dark full-bleed grounds
 def _on_dark(pct):
     """White at pct% opacity over the brand Dark (brand: white text at varying opacities)."""
     return RGBColor(*(round(255 * pct / 100 + c * (1 - pct / 100)) for c in BRAND_DARK))
+
+
+on_dark = _on_dark  # public: white at pct% over the brand dark, for text on dark grounds
 
 
 def title_slide(
@@ -3095,3 +3708,667 @@ def pipeline(
                 name=f"{name}-{i}-arrow",
             )
     return cols
+
+
+# ================================================================ promoted from the Japan pilot (1.6.0)
+def _mix(a: RGBColor, b: RGBColor, t: float) -> RGBColor:
+    """Linear blend of two colours: t=0 is a, t=1 is b."""
+    return RGBColor(*(round(x + (y - x) * t) for x, y in zip(a, b)))
+
+
+def _luminance(c: RGBColor) -> float:
+    def lin(v):
+        v /= 255
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+
+    r, g, b = c
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+
+
+def ink_on(fill: RGBColor) -> RGBColor:
+    """Navy or white, whichever reads better on `fill` (WCAG contrast)."""
+    def contrast(a, b):
+        la, lb = sorted((_luminance(a), _luminance(b)), reverse=True)
+        return (la + 0.05) / (lb + 0.05)
+
+    return NAVY if contrast(fill, NAVY) >= contrast(fill, WHITE) else WHITE
+
+
+def capability_index(
+    slide,
+    bx,
+    points,
+    records,
+    x_axis,
+    y_axis,
+    gutter=1.9,
+    layout=None,
+    name="capability-index",
+):
+    """A capability-index chart (ECI, bio, cyber in the Japan pilot): every measured system as a
+    grey dot, and over them one record step line per class (frontier, open-weight, consumer GPU),
+    each labelled in a right-hand gutter.
+
+    points: [(x, y)] all systems (greyed context). records: [dict(name, points=[(x, y)] the
+    record-setters in x order, color (default ink), label (default name), extend_to (x value the
+    record is held to; default the axis hi))]. x_axis / y_axis as `chart_xy`. gutter: inches
+    reserved right of the plot for the labels. Two native charts share one plot area (context
+    behind, records in front) because LibreOffice paints every series' markers over every
+    series' lines. Returns the front chart's Plot."""
+    x, y, w, h = bx
+    lay = layout or (0.075, 0.03, 0.905 - gutter * IN / w, 0.86)
+    ctx = [dict(name="context", points=[tuple(p) for p in points], color=GREY, size=7)]
+    chart_xy(slide, bx, ctx, x_axis, y_axis, layout=lay, name=f"{name}-context")
+    hidden = {"grid": False, "line": False, "labels": False}
+    ser = []
+    default_inks = [NAVY, BLUE, BRAND_GREY]
+    for i, r in enumerate(records):
+        col = r.get("color") or default_inks[i % len(default_inks)]
+        pts = [tuple(p) for p in r["points"]]
+        ser.append(dict(name=r["name"], points=pts, color=col, step=True, width=2.5,
+                        extend_to=r.get("extend_to", x_axis.get("hi")), marker=None))
+        ser.append(dict(name=r["name"] + " records", points=pts, color=col, marker="circle", size=8))
+    plot = chart_xy(
+        slide, bx, ser, {**x_axis, **hidden}, {**y_axis, **hidden}, layout=lay, name=name
+    )
+    ends = [
+        (r["points"][-1][1], r.get("label", r["name"]),
+         r.get("color") or default_inks[i % len(default_inks)])
+        for i, r in enumerate(records)
+    ]
+    gutter_labels(slide, plot, ends, name=f"{name}-label")
+    return plot
+
+
+def waffle(
+    slide,
+    bx,
+    total,
+    count,
+    cols=None,
+    headline=None,
+    caption=None,
+    gap=0.2,
+    upto=None,
+    name="waffle",
+):
+    """A unit grid ("16 of 285"): `total` equal squares, the first `count` in the accent, the
+    rest in the context grey, in a fixed grid so every build has the same geometry. cols: fixed
+    column count (None = the count that makes the largest square). headline / caption: a display
+    figure ("16 of 285") and a line under it, in a column right of the grid. upto: builds: 1 draws
+    the grey grid only, 2 and later add the accent squares and the headline."""
+    x, y, w, h = (int(v) for v in bx)
+    side = int(3.4 * IN) if (headline or caption) else 0
+    gw = w - side - (int(0.4 * IN) if side else 0)
+    best = None
+    for c in ([cols] if cols else range(1, total + 1)):
+        r = -(-total // c)
+        cell = min(gw / c, h / r)
+        if best is None or cell > best[0]:
+            best = (cell, c, r)
+    cell, c, r = best
+    sq = cell * (1 - gap)
+    gx = x + (gw - cell * c) / 2
+    gy = y + (h - cell * r) / 2
+    shown = upto is None or upto >= 2
+    for i in range(total):
+        col = ORANGE if shown and i < count else GREY
+        box(
+            slide,
+            gx + (i % c) * cell + (cell - sq) / 2,
+            gy + (i // c) * cell + (cell - sq) / 2,
+            sq,
+            sq,
+            col,
+            name=f"{name}-{i}",
+        )
+    if side and shown:
+        tx = x + w - side
+        if headline:
+            text(slide, tx, y + int(h * 0.3), side, int(0.9 * IN), headline, 44, NAVY,
+                 font=DISPLAY, anchor=MSO_ANCHOR.BOTTOM, name=f"{name}-headline")
+        if caption:
+            n = text_lines(caption, 14, side)
+            text(slide, tx, y + int(h * 0.3) + int(1.0 * IN), side,
+                 int(n * 14 * 1.3 * PT), caption, 14, LABEL, name=f"{name}-caption")
+    return dict(cols=c, rows=r, cell=int(cell))
+
+
+def score_table(
+    slide,
+    bx,
+    columns,
+    rows,
+    scale=None,
+    mid=None,
+    fmt="{:g}",
+    providers=None,
+    label_w=2.6,
+    upto=None,
+    name="score-table",
+    ramp="smooth",
+    bands=4,
+    color=None,
+):
+    """A heat / score table (the Code of Practice tracker): one row per item, one column per
+    party, each cell filled on a ramp by its value with the text colour chosen for contrast.
+
+    columns: [str] headers. providers: optional [provider name | None] per column; the provider's
+    logo then stands above the header. rows: [[label, value, value, ...]]; a value is a number, or
+    None for an empty cell ("-"). scale: [lo, hi] of the ramp (default the data range). mid: a
+    value that is the ramp's neutral centre: cells below it blend toward the accent, above it
+    toward the brand blue (a diverging table); without it the ramp runs from the pale tint to the
+    brand blue. ramp: "smooth" (default) or "bands": the value is quantised into `bands` equal
+    steps of intensity, so a reader can match a cell to a legend step. color: the ramp's strong end
+    (default the brand blue). fmt: format of a number. label_w: inches for the row labels. upto: rows drawn."""
+    x, y, w, h = (int(v) for v in bx)
+    vals = [v for r in rows for v in r[1:] if v is not None]
+    lo, hi = scale if scale else (min(vals), max(vals))
+    lo, hi = float(lo), float(hi)
+    ncol = len(columns)
+    lw = int(label_w * IN)
+    cw = (w - lw) // ncol
+    head_h = int((0.85 if providers else 0.5) * IN)
+    row_h = min(int(0.5 * IN), (h - head_h) // max(len(rows), 1))
+    strong = color or BLUE
+    pale = tint(strong, 12)
+
+    def level(t):
+        t = max(0.0, min(1.0, t))
+        if ramp == "bands":
+            k = max(1, int(bands))
+            return min(k - 1, int(t * k)) / (k - 1) if k > 1 else 1.0
+        return t
+
+    def fill(v):
+        if mid is None:
+            t = 0 if hi == lo else (v - lo) / (hi - lo)
+            return _mix(pale, strong, level(t))
+        if v < mid:
+            return _mix(WHITE, ORANGE, level((mid - v) / max(mid - lo, 1e-9)))
+        return _mix(WHITE, strong, level((v - mid) / max(hi - mid, 1e-9)))
+
+    for j, col in enumerate(columns):
+        cx_ = x + lw + j * cw
+        prov = providers[j] if providers and j < len(providers) else None
+        lg = provider_logo(prov) if prov else None
+        if lg:
+            logo(slide, lg, cx_ + (cw - int(0.3 * IN)) // 2, y + int(0.04 * IN),
+                 name=f"{name}-head-{j}-logo", role="label")
+        text(slide, cx_, y + head_h - int(0.4 * IN), cw, int(0.36 * IN), col, 10.5, NAVY,
+             bold=True, align=PP_ALIGN.CENTER, anchor=MSO_ANCHOR.BOTTOM, name=f"{name}-head-{j}")
+    rule(slide, x, y + head_h, w, GREY_LINE, name=f"{name}-head-rule")
+    shown = rows if upto is None else rows[:upto]
+    pad = int(0.03 * IN)
+    for i, r in enumerate(shown):
+        ry = y + head_h + i * row_h
+        text(slide, x, ry, lw - int(0.1 * IN), row_h, r[0], 12, NAVY,
+             anchor=MSO_ANCHOR.MIDDLE, name=f"{name}-row-{i}")
+        for j, v in enumerate(r[1:1 + ncol]):
+            cx_ = x + lw + j * cw
+            if v is None:
+                text(slide, cx_, ry, cw, row_h, "-", 12, MUTED, align=PP_ALIGN.CENTER,
+                     anchor=MSO_ANCHOR.MIDDLE, name=f"{name}-{i}-{j}")
+                continue
+            f_ = fill(float(v))
+            box(slide, cx_ + pad, ry + pad, cw - 2 * pad, row_h - 2 * pad, f_,
+                name=f"{name}-{i}-{j}-cell")
+            text(slide, cx_, ry, cw, row_h, fmt.format(v), 12, ink_on(f_), bold=True,
+                 align=PP_ALIGN.CENTER, anchor=MSO_ANCHOR.MIDDLE, name=f"{name}-{i}-{j}")
+    return dict(col_w=cw, row_h=row_h)
+
+
+def defense_in_depth(slide, bx, layers, threats, upto=None, name="defense"):
+    """Swiss-cheese defence in depth: slices (layers of protection) across the slide and one
+    arrow per threat type running through them. Each layer blocks the threats it names (its
+    arrows stop at it with a bar); every other arrow passes through a hole; an arrow that clears
+    every layer drawn so far ends in the accent (it got through).
+
+    layers: [dict(name, blocks=[threat index | threat name])]. threats: [str]. upto: layers
+    drawn (builds: each build adds a layer and the arrows react)."""
+    x, y, w, h = (int(v) for v in bx)
+    n, m = len(layers), len(threats)
+    shown = n if upto is None else upto
+    tw = int(2.0 * IN)
+    cap_h = int(0.7 * IN)
+    top = y
+    sh = h - cap_h
+    sw = int(0.55 * IN)
+    lead, tail = int(0.9 * IN), int(1.3 * IN)  # run-up before the first layer, exit after the last
+    area = w - tw - lead - tail
+    step = (area - sw) / max(n - 1, 1) if n > 1 else 0
+    lx = [x + tw + lead + int(i * step) for i in range(n)]
+    ys = [top + int((j + 0.5) * sh / m) for j in range(m)]
+    names = [str(t) for t in threats]
+
+    def blocked(layer, j):
+        return any(b == j or b == names[j] for b in layer.get("blocks", []))
+
+    for j, t in enumerate(threats):
+        text(slide, x, ys[j] - int(0.2 * IN), tw - int(0.15 * IN), int(0.4 * IN), t, 12.5, NAVY,
+             bold=True, anchor=MSO_ANCHOR.MIDDLE, name=f"{name}-threat-{j}")
+    for i, ly in enumerate(layers[:shown]):
+        box(slide, lx[i], top, sw, sh, tint(NAVY, 22), name=f"{name}-layer-{i}",
+            shape=MSO_SHAPE.ROUNDED_RECTANGLE)
+        for j in range(m):
+            if not blocked(ly, j):
+                d = int(0.3 * IN)
+                box(slide, lx[i] + (sw - d) // 2, ys[j] - d // 2, d, d, BG,
+                    name=f"{name}-hole-{i}-{j}", shape=MSO_SHAPE.OVAL)
+        nl = text_lines(ly["name"], 11, int(1.5 * IN))
+        text(slide, lx[i] + sw // 2 - int(0.75 * IN), top + sh + int(0.1 * IN), int(1.5 * IN),
+             int(nl * 11 * 1.3 * PT), ly["name"], 11, LABEL, align=PP_ALIGN.CENTER,
+             name=f"{name}-layer-{i}-name")
+    start = x + tw
+    for j in range(m):
+        stop = None
+        for i, ly in enumerate(layers[:shown]):
+            if blocked(ly, j):
+                stop = i
+                break
+        if stop is not None:
+            ex = lx[stop] - int(0.04 * IN)
+            line(slide, start, ys[j], ex, ys[j], NAVY, 2.0, name=f"{name}-arrow-{j}")
+            line(slide, ex, ys[j] - int(0.14 * IN), ex, ys[j] + int(0.14 * IN), NAVY, 3.0,
+                 name=f"{name}-stop-{j}")
+        else:
+            line(slide, start, ys[j], x + w, ys[j], ORANGE, 2.0, arrow=True,
+                 name=f"{name}-arrow-{j}")
+    return dict(layer_x=lx, threat_y=ys)
+
+
+# ================================================================ promoted from the Japan pilot (1.7.0)
+def big_number(slide, bx, number, statement, detail=None, dark=True, name="big-number"):
+    """A big-number block: a numeral (display font, shrunk to fit one line) and the statement it
+    carries, on a dark ground (or the ink tint when dark=False). detail: one muted line under the
+    statement. Fills bx."""
+    x, y, w, h = (int(v) for v in bx)
+    ground = BRAND_DARK if dark else TINT
+    ink, soft = (WHITE, on_dark(70)) if dark else (NAVY, LABEL)
+    box(slide, x, y, w, h, ground, name=f"{name}-ground")
+    pad = int(0.5 * IN)
+    nh = int(h * 0.45)
+    text(slide, x + pad, y + int(h * 0.12), w - 2 * pad, nh, number, 96, ORANGE if dark else NAVY,
+         font=DISPLAY, anchor=MSO_ANCHOR.BOTTOM, name=f"{name}-number", fit=True)
+    ty = y + int(h * 0.12) + nh + int(0.2 * IN)
+    n = text_lines(statement, 24, w - 2 * pad)
+    sh_ = int(n * 24 * 1.25 * PT)
+    text(slide, x + pad, ty, w - 2 * pad, sh_, statement, 24, ink, name=f"{name}-statement")
+    if detail:
+        text(slide, x + pad, ty + sh_ + int(0.15 * IN), w - 2 * pad, int(0.5 * IN), detail, 13, soft,
+             name=f"{name}-detail")
+
+
+def ladder_focus(slide, bx, rungs, lit=None, upto=None, name="ladder"):
+    """A staircase / ladder with one rung in focus: rungs rise left to right (each a step block
+    with its label); the lit rung is orange, the others pale; the lit rung's `detail` is set large
+    beside the stairs. rungs: [str | dict(label, detail=None, head=None)]. lit: index of the lit
+    rung; upto (builds): build k lights rung k-1. Geometry is the same at every build."""
+    x, y, w, h = (int(v) for v in bx)
+    rs = [r if isinstance(r, dict) else {"label": r} for r in rungs]
+    n = len(rs)
+    if upto is not None:
+        lit = upto - 1
+    sw = int(w * 0.52)
+    gap = int(0.08 * IN)
+    cw = (sw - (n - 1) * gap) // n
+    for i, r in enumerate(rs):
+        rh = int(h * (0.25 + 0.75 * (i + 1) / n))
+        on = i == lit
+        bxx = x + i * (cw + gap)
+        box(slide, bxx, y + h - rh, cw, rh, ORANGE if on else tint(NAVY, 14),
+            name=f"{name}-{i}-step")
+        text(slide, bxx + int(0.08 * IN), y + h - rh + int(0.08 * IN), cw - int(0.16 * IN),
+             int(0.9 * IN), r["label"], 12, WHITE if on else LABEL, bold=True,
+             name=f"{name}-{i}-label")
+    if lit is not None and 0 <= lit < n:
+        r = rs[lit]
+        tx = x + sw + int(0.5 * IN)
+        tw = w - sw - int(0.5 * IN)
+        yy = y + int(0.1 * IN)
+        if r.get("head"):
+            label(slide, tx, yy, tw, r["head"], ORANGE, name=f"{name}-head")
+            yy += int(0.4 * IN)
+        if r.get("detail"):
+            nl = text_lines(r["detail"], 24, tw)
+            text(slide, tx, yy, tw, int(nl * 24 * 1.3 * PT), r["detail"], 24, NAVY,
+                 name=f"{name}-detail")
+    return dict(step_w=cw)
+
+
+def race_lanes(slide, bx, lanes, ticks, lo, hi, targets=None, window=None, upto=None,
+               label_w=2.0, name="race"):
+    """Race lanes on a log-time axis (attacker and defender rows): each lane is a bar from
+    `start` to `end` (times in one unit, on a log scale lo..hi) with its label at the left.
+    lanes: [dict(name, start, end, color=None, text=None)]; ticks: [(value, label)] on the axis;
+    targets: [(value, label)] dashed vertical markers; window: dict(from, to, label=None) a shaded
+    region over the lanes (e.g. the time the defender has). upto: lanes drawn (builds)."""
+    x, y, w, h = (int(v) for v in bx)
+    lw = int(label_w * IN)
+    px, pw = x + lw, w - lw - int(0.2 * IN)
+    axis_h = int(0.55 * IN)
+    ph = h - axis_h
+
+    def fx(v):
+        return int(px + pw * (math.log(v) - math.log(lo)) / (math.log(hi) - math.log(lo)))
+
+    if window:
+        a, b = fx(window["from"]), fx(window["to"])
+        box(slide, a, y, b - a, ph, TINT_ORANGE, name=f"{name}-window", tex="shade")
+        if window.get("label"):
+            label(slide, a, y + ph - int(0.3 * IN), b - a, window["label"], ORANGE,
+                  name=f"{name}-window-label")
+    for k, (v, lab) in enumerate(ticks):
+        line(slide, fx(v), y, fx(v), y + ph, GRID, 0.75, dash="dot", name=f"{name}-tick-{k}")
+        text(slide, fx(v) - int(0.6 * IN), y + ph + int(0.08 * IN), int(1.2 * IN), int(0.3 * IN),
+             lab, 10, LABEL, align=PP_ALIGN.CENTER, name=f"{name}-tick-{k}-l")
+    rule(slide, px, y + ph, pw, GREY_LINE, name=f"{name}-axis")
+    shown = lanes if upto is None else lanes[:upto]
+    lh = ph // max(len(lanes), 1)
+    for i, ln in enumerate(shown):
+        cy = y + i * lh
+        text(slide, x, cy, lw - int(0.15 * IN), lh, ln["name"], 13, NAVY, bold=True,
+             anchor=MSO_ANCHOR.MIDDLE, name=f"{name}-{i}-name")
+        a, b = fx(ln["start"]), fx(ln["end"])
+        bh = int(lh * 0.42)
+        box(slide, a, cy + (lh - bh) // 2, max(b - a, int(0.04 * IN)), bh, ln.get("color") or NAVY,
+            name=f"{name}-{i}-bar")
+        if ln.get("text"):
+            text(slide, b + int(0.1 * IN), cy, int(2.0 * IN), lh, ln["text"], 11, LABEL,
+                 anchor=MSO_ANCHOR.MIDDLE, name=f"{name}-{i}-text")
+    for k, (v, lab) in enumerate(targets or []):
+        line(slide, fx(v), y, fx(v), y + ph, ORANGE, 1.5, dash="dash", name=f"{name}-target-{k}")
+        label(slide, fx(v) + int(0.06 * IN), y, int(1.6 * IN), lab, ORANGE, name=f"{name}-target-{k}-l")
+    return dict(x=fx)
+
+
+def number_line_stat(slide, bx, lo, hi, at, caption=None, marks=None, display=None,
+                     name="numberline"):
+    """A number-line stat: one value (`at`) as a dot on a line from lo to hi, its figure large above,
+    optional marks [(value, label)] under the line for reference points. display: the figure's
+    text (default `at`)."""
+    x, y, w, h = (int(v) for v in bx)
+    fig = display if display is not None else f"{at:g}"
+    text(slide, x, y, w, int(1.0 * IN), fig, 54, ORANGE, font=DISPLAY, anchor=MSO_ANCHOR.BOTTOM,
+         name=f"{name}-figure", fit=True)
+    ly = y + int(1.6 * IN)
+
+    def fx(v):
+        return int(x + (w * (v - lo) / (hi - lo)))
+
+    rule(slide, x, ly, w, GREY_LINE, 2.0, name=f"{name}-line")
+    for k, v in enumerate((lo, hi)):
+        line(slide, fx(v), ly - int(0.1 * IN), fx(v), ly + int(0.1 * IN), GREY_LINE, 1.5,
+             name=f"{name}-end-{k}")
+    text(slide, x, ly + int(0.16 * IN), int(1.2 * IN), int(0.3 * IN), f"{lo:g}", 11, LABEL,
+         name=f"{name}-lo")
+    text(slide, x + w - int(1.2 * IN), ly + int(0.16 * IN), int(1.2 * IN), int(0.3 * IN), f"{hi:g}",
+         11, LABEL, align=PP_ALIGN.RIGHT, name=f"{name}-hi")
+    for k, (v, lab) in enumerate(marks or []):
+        line(slide, fx(v), ly - int(0.08 * IN), fx(v), ly + int(0.08 * IN), NAVY, 1.5,
+             name=f"{name}-mark-{k}")
+        text(slide, fx(v) - int(0.8 * IN), ly + int(0.5 * IN), int(1.6 * IN), int(0.5 * IN), lab, 11,
+             NAVY, align=PP_ALIGN.CENTER, name=f"{name}-mark-{k}-l")
+    dot(slide, fx(at), ly, int(0.3 * IN), ORANGE, name=f"{name}-dot")
+    if caption:
+        n = text_lines(caption, 14, w)
+        text(slide, x, y + h - int(n * 14 * 1.3 * PT), w, int(n * 14 * 1.3 * PT), caption, 14,
+             LABEL, name=f"{name}-caption")
+
+
+def icon_dot(slide, cx, cy, d, kind="check", color=NAVY, name="icon-dot"):
+    """A round icon mark centred on (cx, cy), diameter d: kind "check" (a tick) or "question"
+    (a question mark), white glyph on `color`. For tables and lists where a cell is yes / unknown."""
+    dot(slide, cx, cy, d, color, name=name)
+    glyph = {"check": "✓", "question": "?"}[kind]
+    text(slide, cx - d, cy - d // 2, 2 * d, d, glyph, max(8, d / PT * 0.62), WHITE, bold=True,
+         align=PP_ALIGN.CENTER, anchor=MSO_ANCHOR.MIDDLE, name=f"{name}-glyph")
+
+
+def closing_slide(prs, base, headline, lines=None, contact=None, photo=None, qr=None,
+                  qr_caption=None, name="closing"):
+    """The closing / call-to-action page: the brand dark full bleed, a display headline, a few
+    lines (what to do next), a contact line under a hairline, an optional photograph (right, full
+    height) and an optional QR code with a caption. photo / qr: image files in src/. Returns
+    the slide; the caller sets its notes."""
+    s = dk.duplicate(prs, base)
+    for sh in list(s.shapes):
+        dk.remove(sh)
+    W, H = prs.slide_width, prs.slide_height
+    box(s, 0, 0, W, H, BRAND_DARK, name=f"{name}-ground")
+    mx = int(0.95 * IN)
+    right = W - (int(4.4 * IN) if photo else 0)
+    if photo:
+        pic = picture(s, photo, W - int(4.4 * IN), 0, h=H, name=f"{name}-photo")
+        if pic.width > int(4.4 * IN):  # crop to the column rather than overflow
+            over = (pic.width - int(4.4 * IN)) / pic.width
+            pic.crop_left = pic.crop_right = over / 2
+            pic.width = int(4.4 * IN)
+    tw = right - mx - int(0.5 * IN)
+    lockup = brand.logo("lockup_white")
+    if lockup is not None:
+        logo(s, lockup, mx, int(0.7 * IN), int(0.8 * IN), name=f"{name}-lockup", navy=False)
+    y = int(2.0 * IN)
+    n = text_lines(headline, 48, tw)
+    th = int(n * 48 * 1.18 * PT)
+    text(s, mx, y, tw, th, headline, 48, WHITE, font=DISPLAY, line=1.05, name=f"{name}-headline")
+    y += th + int(0.3 * IN)
+    for i, ln in enumerate(lines or []):
+        k = text_lines(ln, 18, tw)
+        lh = int(k * 18 * 1.3 * PT)
+        text(s, mx, y, tw, lh, ln, 18, on_dark(85), name=f"{name}-line-{i}")
+        y += lh + int(0.12 * IN)
+    by = int(5.55 * IN)
+    rule(s, mx, by, tw, on_dark(30), 0.75, name=f"{name}-rule")
+    if contact:
+        text(s, mx, by + int(0.2 * IN), tw - int(1.6 * IN), int(0.6 * IN), contact, 14, WHITE,
+             name=f"{name}-contact")
+    if qr:
+        q = int(1.25 * IN)
+        box(s, right - q - int(0.5 * IN), by - q - int(0.2 * IN), q, q, WHITE, name=f"{name}-qr-ground")
+        picture(s, qr, right - q - int(0.5 * IN) + int(0.06 * IN), by - q - int(0.2 * IN) + int(0.06 * IN),
+                w=q - int(0.12 * IN), name=f"{name}-qr")
+        if qr_caption:
+            text(s, right - q - int(0.5 * IN), by + int(0.2 * IN) - int(0.12 * IN), q, int(0.4 * IN),
+                 qr_caption, 10, on_dark(70), align=PP_ALIGN.CENTER, name=f"{name}-qr-caption")
+    return s
+
+
+# ================================================================ lecture-room components (1.9.0)
+# New in 1.9.0, drawn at the ROOM type scale (16 pt and up) from the first release: the diagrams a
+# framing talk needs and the builders of the INALCO talk had to hand-draw.
+def quote_pair(slide, bx, quotes, contrast=None, kicker=None, upto=None, name="quote-pair", size=None):
+    """Two quotes side by side in the quote-slide treatment: a ruled caps head, a large glyph, the
+    quote (the `quote` role: display italics), one attribution line. quotes: [{head, text, who}]
+    (two). contrast: an optional contrast line above them, [plain, accent] (`statement` role; the
+    accent part orange); kicker: a small grey line under the lead ("Where European rules draw the
+    line"). upto: quotes drawn (builds). size: "standard" | "room" | None (the deck's scale)."""
+    x, y, w, h = bx
+    if len(quotes) != 2:
+        raise ValueError(f"quote_pair takes exactly two quotes, not {len(quotes)}")
+    q_pt, st_pt, k_pt = _tp("quote", size), _tp("statement", size), _tp("kicker", size)
+    c_pt, w_pt = _tp("caption", size), _tp("body_small", size)
+    gap = int(0.6 * IN)
+    cw = (w - gap) // 2
+    if contrast:
+        plain, accent = (contrast, "") if isinstance(contrast, str) else contrast
+        text(slide, x, y, w, int(0.9 * IN), [[{"t": plain.rstrip() + " ", "color": NAVY},
+                                              {"t": accent, "color": ORANGE}]], st_pt, NAVY,
+             font=DISPLAY, line=1.05, name=f"{name}-contrast")
+        y += int(1.1 * IN)
+    if kicker:
+        text(slide, x, y, w, int(0.35 * IN), kicker, k_pt, LABEL, name=f"{name}-kicker")
+        y += int(0.5 * IN)
+    tw = cw - int(0.6 * IN)
+    lines = max(text_lines(q["text"], q_pt, tw) for q in quotes)
+    body_h = int(lines * q_pt * 1.25 * PT)  # both quotes get the taller one's room, so the
+    who_y = y + int(0.5 * IN) + body_h + int(0.25 * IN)  # attributions line up
+    for i, q in enumerate(quotes[: upto or 2]):
+        qx = x + i * (cw + gap)
+        rule(slide, qx, y, cw, NAVY, 2.0, name=f"{name}-{i}-rule")
+        label(slide, qx, y + int(0.1 * IN), cw, q["head"], NAVY, size=c_pt, name=f"{name}-{i}-head")
+        text(slide, qx - int(0.05 * IN), y + int(0.25 * IN), int(0.8 * IN), int(1.0 * IN), "“",
+             q_pt * 4, SOFT, font=DISPLAY, name=f"{name}-{i}-glyph")
+        text(slide, qx + int(0.6 * IN), y + int(0.5 * IN), cw - int(0.6 * IN), body_h,
+             [[{"t": q["text"], "italic": True}]], q_pt, NAVY, font=DISPLAY, line=1.1,
+             name=f"{name}-{i}-text")
+        text(slide, qx + int(0.6 * IN), who_y, cw - int(0.6 * IN),
+             int(0.55 * IN), q["who"], w_pt, LABEL, line=1.05, name=f"{name}-{i}-who")
+
+
+def numbered_rows(slide, bx, rows, foot=None, upto=None, name="rows", size=None):
+    """Numbered rows, each a head and a line: 01, 02… in the brand blue (`numeral`), a `heading`
+    head, a grey `body` line, hairlines between. rows: [{head, text}] or [(head, text)]. foot:
+    optional [[head, body], …] set in columns under a navy rule (reach, trust…). upto: rows drawn
+    (a build per row). size: "standard" | "room" | None (the deck's scale)."""
+    x, y, w, h = bx
+    n_pt, h_pt, b_pt = _tp("numeral", size), _tp("heading", size), _tp("body", size)
+    n = len(rows)
+    foot_h = int(1.3 * IN) if foot else 0
+    pitch = min(int(0.95 * IN), (h - foot_h) // max(1, n))
+    for i, r in enumerate(rows[: upto or n]):
+        head, body = (r["head"], r["text"]) if isinstance(r, dict) else (r[0], r[1])
+        yy = y + i * pitch
+        if i:
+            rule(slide, x, yy - int(0.06 * IN), w, name=f"{name}-{i}-rule")
+        text(slide, x, yy + int(0.06 * IN), int(0.6 * IN), int(0.5 * IN), f"{i + 1:02d}", n_pt, BLUE,
+             font=DISPLAY, name=f"{name}-{i}-n")
+        text(slide, x + int(0.8 * IN), yy + int(0.04 * IN), int(3.7 * IN), int(0.6 * IN), head, h_pt,
+             NAVY, font=DISPLAY, name=f"{name}-{i}-head")
+        text(slide, x + int(4.7 * IN), yy + int(0.08 * IN), w - int(4.7 * IN), pitch - int(0.12 * IN),
+             body, b_pt, LABEL, line=1.08, name=f"{name}-{i}-text")
+    if foot and (upto is None or upto >= n):
+        yb = y + n * pitch + int(0.2 * IN)
+        rule(slide, x, yb, w, NAVY, 2.0, name=f"{name}-foot-rule")
+        gap = int(0.5 * IN)
+        cw = (w - (len(foot) - 1) * gap) // len(foot)
+        for j, (head, body) in enumerate(foot):
+            text(slide, x + j * (cw + gap), yb + int(0.15 * IN), cw, int(1.0 * IN),
+                 [[{"t": head + "  ", "bold": True, "color": NAVY}, {"t": body}]], b_pt, NAVY,
+                 line=1.1, name=f"{name}-foot-{j}")
+
+
+def grouped_columns(slide, bx, groups, upto=None, foot=None, name="groups", size=None):
+    """N titled columns of numbered items; the numbers run on across the columns (1-10 over four
+    groups). groups: [{head, items: [str]}]; one column per build step (`upto` = columns drawn).
+    Heads are `caption` caps over a 3 pt navy rule, items `body` with a `numeral` blue number. foot:
+    an optional line under the columns (`kicker`, grey). size: "standard" | "room" | None."""
+    x, y, w, h = bx
+    c_pt, n_pt, b_pt, f_pt = _tp("caption", size), _tp("numeral", size), _tp("body", size), _tp("kicker", size)
+    n = len(groups)
+    gap = int(0.4 * IN)
+    cw = (w - (n - 1) * gap) // n
+    most = max(len(g["items"]) for g in groups)
+    foot_h = int(0.45 * IN) if foot else 0
+    pitch = min(int(1.1 * IN), (h - int(0.6 * IN) - foot_h) // max(1, most))
+    count = 0
+    for g, grp in enumerate(groups):
+        first = count
+        count += len(grp["items"])
+        if g >= (upto or n):
+            continue
+        gx = x + g * (cw + gap)
+        label(slide, gx, y, cw, grp["head"], NAVY, size=c_pt, name=f"{name}-{g}-head")
+        rule(slide, gx, y + int(0.35 * IN), cw, NAVY, 3.0, name=f"{name}-{g}-rule")
+        yy = y + int(0.6 * IN)
+        for j, it in enumerate(grp["items"]):
+            text(slide, gx, yy, int(0.55 * IN), int(0.5 * IN), f"{first + j + 1}", n_pt, BLUE,
+                 font=DISPLAY, name=f"{name}-{g}-{j}-n")
+            text(slide, gx + int(0.55 * IN), yy + int(0.03 * IN), cw - int(0.55 * IN),
+                 pitch - int(0.05 * IN), it, b_pt, NAVY, line=1.08, name=f"{name}-{g}-{j}-t")
+            yy += pitch
+    if foot:
+        text(slide, x, y + h - foot_h, w, int(0.4 * IN), foot, f_pt, LABEL, name=f"{name}-foot")
+
+
+def continuum(slide, bx, left, right, marks=None, middle=None, upto=None, name="continuum", size=None):
+    """A line with two labelled ends and marks between: an arrow, a dot at each end, the ends'
+    head (`heading`) and sub line (`body`) under them, small ringed marks along the line.
+    left / right: {head, sub}; marks: [[position 0..1, label]] (labels above the line, `body_small`);
+    middle: a centred orange line above the line (`body`, bold). upto: 1 = the line and its ends,
+    k >= 2 = also the first k-1 marks and the middle line. size: "standard" | "room" | None."""
+    x, y, w, h = bx
+    h_pt, b_pt, m_pt = _tp("heading", size), _tp("body", size), _tp("body_small", size)
+    ly = y + int(h * 0.45)
+    xa, xb = x + int(0.2 * IN), x + w - int(0.2 * IN)
+    line(slide, xa, ly, xb, ly, GREY_LINE, 2.5, arrow=True, name=f"{name}-line")
+    dot(slide, xa, ly, int(0.22 * IN), NAVY, name=f"{name}-dot-left")
+    dot(slide, xb - int(0.15 * IN), ly, int(0.22 * IN), NAVY, name=f"{name}-dot-right")
+    half = int(4.6 * IN)
+    for side, (ex, al, spec) in enumerate(((x, PP_ALIGN.LEFT, left), (x + w - half, PP_ALIGN.RIGHT, right))):
+        text(slide, ex, ly + int(0.3 * IN), half, int(0.45 * IN), spec["head"], h_pt, NAVY,
+             font=DISPLAY, align=al, name=f"{name}-end-{side}-head")
+        if spec.get("sub"):
+            text(slide, ex, ly + int(0.8 * IN), half, int(0.7 * IN), spec["sub"], b_pt, LABEL,
+                 align=al, line=1.1, name=f"{name}-end-{side}-sub")
+    if upto is not None and upto < 2:
+        return
+    shown = marks or []
+    if upto is not None:
+        shown = shown[: upto - 1]
+    for i, (pos, lab) in enumerate(shown):
+        mx = int(xa + (xb - xa) * pos)
+        box(slide, mx - int(0.09 * IN), ly - int(0.09 * IN), int(0.18 * IN), int(0.18 * IN), BG,
+            shape=MSO_SHAPE.OVAL, outline=NAVY, weight=2.0, name=f"{name}-mark-{i}")
+        text(slide, mx - int(1.2 * IN), ly - int(0.5 * IN), int(2.4 * IN), int(0.32 * IN), lab, m_pt,
+             NAVY, align=PP_ALIGN.CENTER, name=f"{name}-mark-{i}-label")
+    if middle:
+        text(slide, x + (w - int(4.0 * IN)) // 2, ly - int(0.95 * IN), int(4.0 * IN), int(0.4 * IN),
+             middle, b_pt, ORANGE, bold=True, align=PP_ALIGN.CENTER, name=f"{name}-middle")
+
+
+def equation(slide, bx, terms, result=None, ops=None, hot=None, upto=None, name="equation", size=None):
+    """An equation as boxes: A × B → C, each a tinted box with a `heading` head and an optional
+    `body` sub line, joined by operator glyphs (twice the `numeral` size). size: "standard" | "room". terms: [str | {head, sub}];
+    result: the last box (same shapes). ops: one glyph per gap (default × between terms and → before
+    the result). hot: the index of the one box set in the accent colour (the result is
+    len(terms)). upto: boxes drawn, each with the operator before it."""
+    x, y, w, h = bx
+    h_pt, b_pt, op_pt = _tp("heading", size), _tp("body", size), _tp("numeral", size) * 1.8
+    items = list(terms) + ([result] if result is not None else [])
+    n = len(items)
+    if n < 2:
+        raise ValueError("equation needs at least two boxes (terms, plus an optional result)")
+    ops = list(ops) if ops is not None else ["×"] * (len(terms) - 1) + (["→"] if result is not None else [])
+    if len(ops) != n - 1:
+        raise ValueError(f"equation: {n} boxes need {n - 1} operators, got {len(ops)}")
+    opw = int(0.8 * IN)
+    bw = (w - (n - 1) * opw) // n
+    bh = min(h, int(2.2 * IN))
+    y += (h - bh) // 3  # a little above the middle of its box
+    for i, it in enumerate(items[: upto or n]):
+        head, sub = (it, None) if isinstance(it, str) else (it["head"], it.get("sub"))
+        bx_ = x + i * (bw + opw)
+        lit = hot == i
+        fill = ORANGE if lit else TINT
+        ink = ink_on(ORANGE) if lit else NAVY
+        box(slide, bx_, y, bw, bh, fill, name=f"{name}-{i}-box")
+        paras = [[{"t": head, "size": h_pt, "font": DISPLAY, "color": ink}]]
+        if sub:
+            paras.append([{"t": sub, "size": b_pt, "color": ink if lit else LABEL}])
+        text(slide, bx_ + int(0.2 * IN), y, bw - int(0.4 * IN), bh, paras, h_pt, ink,
+             anchor=MSO_ANCHOR.MIDDLE, align=PP_ALIGN.CENTER, line=1.1, name=f"{name}-{i}-text")
+        if i:
+            text(slide, bx_ - opw, y, opw, bh, ops[i - 1], op_pt, MUTED, font=DISPLAY,
+                 align=PP_ALIGN.CENTER, anchor=MSO_ANCHOR.MIDDLE, name=f"{name}-{i}-op")
+
+
+# ================================================================ slide patterns (1.10.0, task 0039)
+from .patterns import (  # noqa: E402,F401  (re-exported: the catalogue reads components.<name>)
+    LAYOUTS,
+    agenda,
+    contents,
+    cycle,
+    funnel,
+    grid_cells,
+    layout_grid,
+    map_regions,
+    process_flow,
+    progress_ring,
+    progress_strip,
+    pyramid,
+    section_break,
+    table,
+    term_rows,
+    zones,
+)

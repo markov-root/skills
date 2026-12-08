@@ -29,7 +29,7 @@ def new_deck():
         cx.X1 - cx.X0,
         int(0.5 * cx.IN),
         "Title",
-        24,
+        cx._tp("title"),
         cx.NAVY,
         font=dk.DISPLAY,
         name="frame-title",
@@ -52,11 +52,14 @@ def new_deck():
     return prs, base
 
 
-def finish(prs, slides):
+def finish(prs, slides, keep=None):
     """Make `slides` the deck, in order; the frame and any unused slide are dropped. Every
-    framed slide gets its position, "n / N", at the foot of the left column."""
-    dk.reorder(prs, slides)
+    framed slide gets its position, "n / N", at the foot of the left column.
+
+    `keep` (task 0026, `deck build --only`): a subset of `slides` to leave in the file. The
+    counters are still numbered against the whole deck, so a preview shows the real "n / N"."""
     n = len(slides)
+    dk.reorder(prs, slides if keep is None else keep)
     for i, s in enumerate(slides, 1):
         if any(sh.name == "frame-left" for sh in s.shapes):
             cx.text(
@@ -66,7 +69,7 @@ def finish(prs, slides):
                 int(0.75 * cx.IN),
                 int(0.25 * cx.IN),
                 f"{i} / {n}",
-                9,
+                cx._tp("source"),
                 cx.LABEL,
                 align=cx.PP_ALIGN.CENTER,
                 name="frame-counter",
@@ -81,6 +84,9 @@ def section_kicker(slide, number: int, name: str) -> None:
     if title is None:
         return
     title.top = int(0.52 * cx.IN)
+    sub = next((sh for sh in slide.shapes if sh.name == "frame-subtitle"), None)
+    if sub is not None:  # the subtitle follows the title down
+        sub.top = int(0.96 * cx.IN)
     cx.label(
         slide,
         cx.X0,

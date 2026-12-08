@@ -150,7 +150,7 @@ def receipt(art: Path, version: str) -> dict[str, Any]:
         raise StoreError(
             "version_not_found",
             f"{art.name}: no version {version}",
-            next="present … show",
+            next="present script show <ref>",
         )
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -282,9 +282,20 @@ def src_files(art: Path) -> list[Path]:
     src = art / "src"
     if not src.is_dir():
         raise StoreError("src_missing", f"{art}/src/ does not exist.")
-    return sorted(
-        p for p in src.rglob("*") if p.is_file() and not p.name.startswith(".")
-    )
+    found = [
+        p
+        for p in src.rglob("*")
+        if p.is_file()
+        and not p.name.startswith(".")
+        and "__pycache__" not in p.parts
+        and p.suffix not in (".pyc", ".pyo")
+    ]
+    # gitignored files are interpreter- or machine-specific, so a fresh clone could not
+    # reproduce them: they are never receipt inputs (task 0029)
+    from .customs import ignored
+
+    skip = ignored(src, found)
+    return sorted(p for p in found if p not in skip)
 
 
 @dataclass

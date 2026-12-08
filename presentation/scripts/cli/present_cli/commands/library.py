@@ -21,7 +21,7 @@ from ..context import TALK_FILE, Repo, now_iso, require_artifact, require_repo
 
 # Slide argument keys that name a file in the deck's src/ (mirrors deck.declare.IMAGE_ARGS, which
 # this process must not import: importing the deck package binds a brand).
-FILE_ARGS = ("png", "org_logo", "portrait_img")
+FILE_ARGS = ("png", "org_logo", "portrait_img", "photo", "qr")
 
 
 def _err(res: Result, exc: store.StoreError) -> Result:
@@ -193,7 +193,7 @@ def _bump_slide(
         raise store.StoreError(
             "item_retired",
             f"{d.name} is retired; a retired item takes no new versions.",
-            next="create a new item, or set retired: false deliberately",
+            next="present library list",
         )
     frag = library.load_slides(d / "src" / "slides.yaml")
     errs = (

@@ -20,6 +20,9 @@ HEADING = re.compile(r"^(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$")
 # A bracketed marker is any [ … ] span whose content starts with a letter, a digit or a sigil —
 # [Slide 3], [C-07], [CLAIM], [pause] — but not a Markdown link's text ("[text](url)").
 MARKER = re.compile(r"\[(?=[A-Za-z0-9#@!^*])[^\[\]\n]{1,80}\](?!\()")
+# writing's missing-source marker, `[[SOURCE NEEDED: …]]` (or the bare form). A talk has no markers:
+# the missing source is an UNVERIFIED ledger row (task 0034).
+SOURCE_NEEDED = re.compile(r"\[\[\s*SOURCE NEEDED\b[^\]\n]*(?:\]\]|\]|$)", re.IGNORECASE)
 SUGGEST_MIN = 0.5
 KEEP = "%$€£"  # symbols that carry meaning in a claim ("64%" is not "64")
 
@@ -117,7 +120,18 @@ def parse_script(text: str) -> Script:
                     }
                 )
             continue
-        for mk in MARKER.finditer(line):
+        for sn in SOURCE_NEEDED.finditer(line):
+            findings.append(
+                {
+                    "code": "format_source_needed",
+                    "line": n,
+                    "message": f"{sn.group(0)!r}: a script carries no markers. Record the missing "
+                    'source as an UNVERIFIED ledger row (`present claims add <talk> --claim "…" '
+                    "--status UNVERIFIED`), anchor it in annotations.yaml, and delete the marker",
+                }
+            )
+        line_wo_sn = SOURCE_NEEDED.sub(lambda m: " " * len(m.group(0)), line)
+        for mk in MARKER.finditer(line_wo_sn):
             findings.append(
                 {
                     "code": "format_marker",

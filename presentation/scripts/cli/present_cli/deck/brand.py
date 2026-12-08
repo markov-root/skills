@@ -59,6 +59,31 @@ SIZE_KEYS = (
 )
 
 
+# Typography roles (components 2.0.0, review R-5): one scale for the whole deck, read by every
+# component, so a family or size is a one-place edit. `font` names a `font` token role; `size` is the
+# standard (screen) size in pt; `room` is the lecture-room size. A token file's `type.roles` may
+# override any of these per role ({font, size, room, weight, italic}); a role it gives no `room` for
+# is `size` x `type.scale.room` (default 1.4). `title` and `source` hold one size on every scale.
+TYPE_SCALES = ("standard", "room")
+TYPE_DEFAULTS: dict[str, dict[str, Any]] = {
+    "title": {"font": "display", "size": 24, "room": 24},
+    "subtitle": {"font": "body", "size": 14, "room": 18},
+    "heading": {"font": "display", "size": 22, "room": 26},
+    "head": {"font": "body", "size": 12, "room": 18, "weight": 700},
+    "body": {"font": "body", "size": 12, "room": 18},
+    "body_small": {"font": "body", "size": 11, "room": 16},
+    "caption": {"font": "body", "size": 9.5, "room": 13, "weight": 700},
+    "source": {"font": "body", "size": 9, "room": 9, "italic": True},
+    "quote": {"font": "display", "size": 20, "room": 26, "italic": True},
+    "kicker": {"font": "body", "size": 14, "room": 18},
+    "numeral": {"font": "display", "size": 22, "room": 28},
+    "statement": {"font": "display", "size": 26, "room": 32},
+    "figure": {"font": "display", "size": 40, "room": 48},
+    "chart_label": {"font": "body", "size": 10, "room": 14},
+}
+TYPE_ROLES = tuple(TYPE_DEFAULTS)
+
+
 class TokenError(Exception):
     pass
 
@@ -139,8 +164,77 @@ def series() -> list[RGBColor]:
     return [color(r) for r in ("ink", "accent", "ink_2", "accent_2")]
 
 
+def models() -> dict[str, RGBColor]:
+    """`roles.models`: model id (luna, claude, gemini, ...) -> its colour, the same in every chart
+    of every deck (R-9). Empty when the token file declares none."""
+    return {
+        k: RGBColor.from_string(_value(TOKENS["color"][n]).lstrip("#").upper())
+        for k, n in (TOKENS.get("roles", {}).get("models") or {}).items()
+    }
+
+
+def model_color(model: str) -> RGBColor:
+    """The colour of a model id (case-insensitive); an unknown id is an error naming the known ones."""
+    table = models()
+    got = table.get(model) or table.get(str(model).lower())
+    if got is None:
+        raise TokenError(
+            f"model {model!r} has no colour: roles.models in the token file lists "
+            f"{', '.join(sorted(table)) or 'none'}"
+        )
+    return got
+
+
 def font(role: str) -> str:
     return TOKENS["font"][role]["family"]
+
+
+# ---------------------------------------------------------------- typography (components 2.0.0)
+SCALE = "standard"
+
+
+def set_scale(scale: str | None) -> str:
+    """Choose the deck's type scale once per build (deck.yaml `scale:`); returns it."""
+    global SCALE
+    scale = scale or "standard"
+    if scale not in TYPE_SCALES:
+        raise TokenError(f"scale must be one of {', '.join(TYPE_SCALES)}, not {scale!r}")
+    SCALE = scale
+    return SCALE
+
+
+def type_spec(role: str, scale: str | None = None) -> dict[str, Any]:
+    """One typography role at a scale: {size (pt), font (family), bold, italic}. The token file's
+    `type.roles.<role>` overrides the built-in default field by field; unknown roles are an error."""
+    if role not in TYPE_DEFAULTS:
+        raise TokenError(f"type role {role!r} is not one of: {', '.join(TYPE_ROLES)}")
+    scale = scale or SCALE
+    if scale not in TYPE_SCALES:
+        raise TokenError(f"scale must be one of {', '.join(TYPE_SCALES)}, not {scale!r}")
+    tt = TOKENS.get("type", {})
+    over = (tt.get("roles") or {}).get(role) or {}
+    spec = {**TYPE_DEFAULTS[role], **over}
+    if "size" in over and "room" not in over:  # a new standard size: the room size follows it
+        spec.pop("room", None)
+    if scale == "room":
+        size = spec.get("room")
+        if size is None:
+            size = round(spec["size"] * float((tt.get("scale") or {}).get("room", 1.4)) * 2) / 2
+    else:
+        size = spec["size"]
+    fam = spec.get("family") or TOKENS["font"].get(spec["font"], TOKENS["font"]["body"])["family"]
+    return {
+        "size": size,
+        "font": fam,
+        "bold": bool(spec.get("bold", spec.get("weight", 400) >= 600)),
+        "italic": bool(spec.get("italic", False)),
+        "role": role,
+    }
+
+
+def type_sizes(scale: str | None = None) -> set[float]:
+    """Every size on the scale (what `type_off_scale` compares a custom module's sizes with)."""
+    return {type_spec(r, scale)["size"] for r in TYPE_ROLES}
 
 
 def _path(f: str) -> Path:

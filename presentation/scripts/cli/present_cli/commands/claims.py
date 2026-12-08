@@ -3,11 +3,12 @@ never fix. `pin` is the one write: it records the exact versions of typed source
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
-from .. import annotate, claims, formats, references, store
+from .. import annotate, claims, formats, ledger_edit, references, store
 from ..console import Effects, Result, leaf
-from ..context import DEFAULT_CLAIMS, load_talk, require_repo, require_talk
+from ..context import DEFAULT_CLAIMS, load_talk, require_repo, require_talk, today
 from . import script as script_cmd
 
 
@@ -328,4 +329,214 @@ def claims_pin(ns, res: Result) -> Result:
     res.text.append(f"{repo.rel(path)}: {verb} {len(changes)} reference(s); "
                     f"{len(skipped)} left unpinned"
                     + ("" if ns.apply else " (dry run; --apply writes)"))
+    return res
+
+
+# --------------------------------------------------------------------------- import and add (0032, 0034)
+
+
+def _ledger_target(res: Result, ns):
+    """(repo, cfg, talk, ledger path, ledger text) for a writing command; the ledger may not exist yet."""
+    repo = require_repo(res)
+    if repo is None:
+        return None
+    talk = require_talk(res, repo, ns.talk)
+    if talk is None:
+        return None
+    path = claims.find_ledger(talk) or talk / "research" / "claims.md"
+    text = path.read_text(encoding="utf-8") if path.is_file() else ledger_edit.skeleton()
+    return repo, repo.claims, talk, path, text
+
+
+def _check_refs(res: Result, refs: list[str], *, strict: bool) -> bool:
+    """Resolve typed references through the neighbour CLIs. Strict: an unresolved one is an error."""
+    resolver = references.Resolver()
+    ok = True
+    for raw in refs:
+        ref = references.parse_one(raw)
+        if ref is None:
+            continue
+        r = resolver.resolve(ref)
+        if r.status == "unresolved":
+            msg = f"{ref.raw} does not resolve: {r.message}"
+            if strict:
+                res.error("source_unresolved", msg, repairable=True,
+                          next="pass a literature:/dataset: reference that `research` resolves, or the page URL")
+                ok = False
+            else:
+                res.warn("source_unresolved", msg)
+    for name, why in sorted(resolver.unavailable.items()):
+        res.warn("capability_unavailable", f"{why}; its references were not validated.",
+                 next=references.install_hint(name))
+    return ok
+
+
+def _write_effects(res: Result, repo, path: Path, new_text: str, ns, extra: Path | None = None,
+                   extra_text: str | None = None) -> bool:
+    if ns.dry_run:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    ledger_edit.write_atomic(path, new_text)
+    if extra is not None and extra_text is not None:
+        ledger_edit.write_atomic(extra, extra_text)
+    return True
+
+
+def _configure_import(p):
+    p.add_argument("talk", nargs="?", help="talk folder; default the talk containing the working directory")
+    p.add_argument("--file", type=Path, required=True,
+                   help="the fact-check rows.csv (columns: step, band, claim, figure, publisher, title, "
+                   "date, url, research_ref, quote, locator, status, note; optional id, correction)")
+    p.add_argument("--start", type=int, help="first number for new IDs (default: above the highest in use)")
+    p.add_argument("--dry-run", action="store_true", help="report what would change; write nothing")
+
+
+@leaf(
+    "claims",
+    "import",
+    summary="ingest a fact-check rows.csv into the ledger; generate the corrections log",
+    task="0032",
+    configure=_configure_import,
+    effects=Effects(
+        writes=True,
+        description="Appends new rows and updates matched rows in research/claims.md, appends changes "
+        "to research/corrections.yaml and regenerates the marked corrections log. Never marks a row "
+        "VERIFIED without a source and a quote; never downgrades a checked row. --dry-run writes nothing. "
+        "Re-running the same file changes nothing. Resolves typed references through the read-only "
+        "`research` CLI when present.",
+    ),
+)
+def claims_import(ns, res: Result) -> Result:
+    got = _ledger_target(res, ns)
+    if got is None:
+        return res
+    repo, cfg, talk, path, text = got
+    if not ns.file.is_file():
+        return res.error("file_not_found", f"{ns.file} does not exist", repairable=True)
+    raw, missing = ledger_edit.read_csv(ns.file.read_text(encoding="utf-8-sig"))
+    if missing:
+        return res.error("csv_columns_missing", f"{ns.file.name} lacks column(s): {', '.join(missing)}",
+                         repairable=True,
+                         next="the contract is in the presentation skill's knowledge/claims.md")
+    incoming, problems = ledger_edit.build_incoming(raw, cfg["statuses"])
+    for msg in problems:
+        res.warn("import_row_adjusted", msg)
+    ledger = claims.parse_ledger(text, cfg["id_pattern"], cfg["statuses"], path)
+    try:
+        plan = ledger_edit.plan_import(ledger, incoming, cfg["id_pattern"], ns.start, today().isoformat())
+    except ValueError as exc:
+        return res.error("id_pattern_mismatch", str(exc), repairable=True)
+    for code, msg in plan.warnings:
+        res.warn(code, msg)
+    _check_refs(res, [i.ref for i in incoming if i.ref], strict=False)
+    cpath = ledger_edit.corrections_path(path)
+    entries = ledger_edit.load_corrections(cpath)
+    entries_new = entries + plan.corrections
+    new_text = ledger_edit.apply_rows(text, plan.new, plan.updated)
+    new_text = ledger_edit.apply_register(new_text, entries_new)
+    changed = new_text != (path.read_text(encoding="utf-8") if path.is_file() else "")
+    wrote = False
+    if changed:
+        import yaml
+
+        extra = (yaml.safe_dump({"corrections": entries_new}, sort_keys=False, allow_unicode=True)
+                 if plan.corrections else None)
+        wrote = _write_effects(res, repo, path, new_text, ns, cpath if extra else None, extra)
+    unverified = [n["id"] for n in plan.new if n["status"] == "UNVERIFIED"] + [
+        u["id"] for u in plan.updated if u["values"]["status"] == "UNVERIFIED"]
+    res.data = {
+        "ledger": repo.rel(path), "dry_run": ns.dry_run, "written": wrote,
+        "new": [{k: n[k] for k in ("id", "status", "claim", "csv_row")} for n in plan.new],
+        "updated": [{"id": u["id"], "changed": u["changed"], "status": u["values"]["status"]}
+                    for u in plan.updated],
+        "unchanged": plan.unchanged, "corrections": plan.corrections, "unverified": unverified,
+    }
+    for n in plan.new:
+        res.text.append(f"  + {n['id']} {n['status']:<11} {n['claim'][:80]}")
+    for u in plan.updated:
+        res.text.append(f"  ~ {u['id']} {u['values']['status']:<11} changed: {', '.join(u['changed']) or 'notes'}")
+    verb = "wrote" if wrote else "would write" if changed else "no change"
+    res.text.append(f"{repo.rel(path)}: {verb}: {len(plan.new)} new, {len(plan.updated)} updated, "
+                    f"{len(plan.unchanged)} unchanged, {len(plan.corrections)} correction(s)"
+                    + (" (dry run)" if ns.dry_run else ""))
+    if unverified:
+        res.warn("rows_unverified", f"{len(unverified)} row(s) stay UNVERIFIED: {', '.join(unverified[:12])}"
+                 + (" …" if len(unverified) > 12 else ""),
+                 next=f"present claims check {talk.name}")
+    return res
+
+
+def _configure_add(p):
+    p.add_argument("talk", nargs="?", help="talk folder; default the talk containing the working directory")
+    p.add_argument("--claim", required=True, help="the claim, in the words it is used")
+    p.add_argument("--ref", help="evidence: a literature:/dataset: reference (or its research:/data: alias) "
+                   "or a page URL; required unless the status is UNVERIFIED")
+    p.add_argument("--status", default="UNVERIFIED", help="VERIFIED | SECONDARY | SOFT | UNVERIFIED "
+                   "(default UNVERIFIED: a missing source)")
+    p.add_argument("--notes", default="", help="the Notes cell")
+    p.add_argument("--dry-run", action="store_true", help="report the row; write nothing")
+
+
+@leaf(
+    "claims",
+    "add",
+    summary="append one row to the claims ledger (a missing source becomes an UNVERIFIED row)",
+    task="0034",
+    configure=_configure_add,
+    effects=Effects(
+        writes=True,
+        description="Appends one row with the next ID to research/claims.md (creating it when absent). "
+        "A typed reference is resolved through the read-only `research` CLI and an unresolved one "
+        "refuses the write. --dry-run writes nothing.",
+    ),
+)
+def claims_add(ns, res: Result) -> Result:
+    got = _ledger_target(res, ns)
+    if got is None:
+        return res
+    repo, cfg, talk, path, text = got
+    status = ns.status.upper()
+    if status not in cfg["statuses"]:
+        return res.error("status_invalid", f"{ns.status!r} is not one of {', '.join(cfg['statuses'])}",
+                         repairable=True)
+    ref = (ns.ref or "").strip()
+    if status != "UNVERIFIED" and not ref:
+        return res.error("source_required", f"a {status} row needs --ref (a typed reference or a URL)",
+                         repairable=True,
+                         next=f'present claims add {talk.name} --claim "…" --status UNVERIFIED')
+    source = ref
+    if ref:
+        typed = references.parse(ref)
+        if typed:
+            parsed = references.parse_one(ref)
+            if parsed is None:
+                return res.error("reference_invalid", f"{ref!r} is not exactly one literature:/dataset: "
+                                 "reference", repairable=True)
+            source = parsed.text()
+            if not _check_refs(res, [source], strict=True):
+                return res
+        elif not re.match(r"https?://\S+$", ref):
+            return res.error("reference_invalid", f"{ref!r} is neither a typed reference "
+                             "(literature:<ref>, dataset:<id>) nor an http(s) URL", repairable=True)
+    else:
+        source = "none yet"
+    ledger = claims.parse_ledger(text, cfg["id_pattern"], cfg["statuses"], path)
+    dup = next((r for r in ledger.rows.values() if ledger_edit.norm(r.claim) == ledger_edit.norm(ns.claim)), None)
+    if dup is not None:
+        res.data = {"ledger": repo.rel(path), "id": dup.id, "written": False, "duplicate": True}
+        res.text.append(f"{dup.id} already holds this claim ({dup.status}); nothing added.")
+        res.warn("claim_exists", f"{dup.id} already holds this claim", next=f"present claims list {talk.name}")
+        return res
+    try:
+        (rid,) = ledger_edit.next_ids(ledger, 1, cfg["id_pattern"])
+    except ValueError as exc:
+        return res.error("id_pattern_mismatch", str(exc), repairable=True)
+    notes = ns.notes or ("Source needed." if status == "UNVERIFIED" and not ref else "")
+    row = {"id": rid, "claim": ns.claim, "source": source, "status": status, "notes": notes}
+    new_text = ledger_edit.apply_rows(text, [row], [])
+    wrote = _write_effects(res, repo, path, new_text, ns)
+    res.data = {"ledger": repo.rel(path), "dry_run": ns.dry_run, "written": wrote, "row": row}
+    res.text.append(f"{repo.rel(path)}: {'added' if wrote else 'would add'} {rid} {status} — {ns.claim[:80]}")
+    res.text.append(f"Anchor it in the script's annotations.yaml (kind: claim, claim: {rid}); "
+                    "the spoken text carries no marker.")
     return res

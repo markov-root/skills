@@ -44,6 +44,11 @@ def gallery(out: Path, render_it: bool = True) -> dict:
                 }
             )
             i += 1
+    from . import describe
+
+    (out / "yaml").mkdir(exist_ok=True)  # F3: the sample YAML of every gallery slide
+    for sl in g.SLIDES:
+        (out / "yaml" / f"{sl['id']}.yaml").write_text(describe.sample_yaml(sl), encoding="utf-8")
     result = {
         "components": components.COMPONENTS_VERSION,
         "tokens": {**brand.identity(), "name": brand.TOKENS_NAME},
@@ -61,7 +66,13 @@ def gallery(out: Path, render_it: bool = True) -> dict:
             for s, p in zip(slides, pngs):
                 s["png"] = str(p.relative_to(out))
                 s["png_sha256"] = _sha(p.read_bytes())
-            render.contact_sheet(pngs, out / "contact-sheet.png")
+            last = {s["id"]: s["step"] for s in slides}  # F3: each component's final build
+            final = [p for s, p in zip(slides, pngs) if s["step"] == last[s["id"]]]
+            for s, p in zip(slides, pngs):
+                s["final"] = s["step"] == last[s["id"]]
+            render.contact_sheet(final, out / "contact-sheet.png")
+            if len(final) != len(pngs):
+                render.contact_sheet(pngs, out / "contact-sheet-all-builds.png")
             result.update(
                 rendered=True,
                 pdf=str(pdf),
@@ -77,6 +88,14 @@ def main(argv: list[str]) -> int:
         return 2
     if argv[0] == "gallery":
         print(json.dumps(gallery(Path(argv[1]), "--no-render" not in argv)))
+        return 0
+    if argv[0] == "describe":
+        from . import declare, describe
+
+        if argv[1] not in declare.CATALOGUE:
+            print(json.dumps({"error": f"unknown component {argv[1]}", "known": sorted(declare.CATALOGUE)}))
+            return 2
+        print(json.dumps(describe.describe(argv[1])))
         return 0
     if argv[0] == "build":
         from . import build

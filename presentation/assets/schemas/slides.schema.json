@@ -34,6 +34,12 @@
       "use": {
         "type": "string",
         "pattern": "^library/slides/[a-z0-9]+(-[a-z0-9]+)*@(latest|(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*))$"
+      },
+      "build": {
+        "enum": [
+          "per_item"
+        ],
+        "description": "builds one item per step without listing `builds:` (cards, numbered_rows, chain, compare, quote_pair, grouped_columns, equation, agenda, contents, term_rows, process_flow, funnel, pyramid, cycle, table): n items = n builds (term_rows and the last-build-clean pattern: n + 1)"
       }
     },
     "oneOf": [

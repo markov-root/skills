@@ -20,7 +20,17 @@
     "scale": {
       "type": "string"
     },
-    "ticks": {},
+    "ticks": {
+      "anyOf": [
+        {
+          "type": "array"
+        },
+        {
+          "type": "string",
+          "pattern": "^@data:"
+        }
+      ]
+    },
     "span": {},
     "axis_y": {},
     "name": {
@@ -29,6 +39,17 @@
     "tick_fmt": {},
     "desc_w": {
       "type": "number"
+    },
+    "axis_break": {
+      "anyOf": [
+        {
+          "type": "array"
+        },
+        {
+          "type": "string",
+          "pattern": "^@data:"
+        }
+      ]
     },
     "title": {
       "type": "string",
@@ -74,6 +95,10 @@
           }
         ]
       }
+    },
+    "subtitle": {
+      "type": "string",
+      "description": "one line under the title (the `subtitle` role). A title that wraps is too long (`title_wraps` warns): shorten it and put the rest here"
     },
     "takeaway": {
       "description": "the slide's key point: a sentence, or [lead, rest]",

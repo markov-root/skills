@@ -12,13 +12,14 @@ calls `build(prs, base, cx, dk)` in src/build.py, which returns [(slide_id, [sli
 from __future__ import annotations
 
 import importlib.util
+import sys
 from pathlib import Path
 from typing import Any
 
 import yaml
 from jsonschema import Draft202012Validator
 
-from .. import library
+from .. import customs, library
 from . import brand, components as cx, declare, frame, kit as dk
 
 
@@ -60,16 +61,14 @@ def validate_slides(
             continue
         comp = sl["component"]
         if comp == "custom":
-            if not (src / "custom.py").is_file():
-                errs.append(
-                    f"{sid}: component custom needs src/custom.py with render(prs, base, slide, cx, dk)"
-                )
+            errs += customs.slide_errors([sl], src)  # module present; with: keys (task 0029)
             continue
         if comp not in declare.CATALOGUE:
             errs.append(
                 f"{sid}: unknown component {comp!r} (present components gallery lists them)"
             )
             continue
+        errs += customs.key_errors(sid, sl.get("with"))
         v = Draft202012Validator(declare.schema_for(comp))
         for e in sorted(
             v.iter_errors(sl.get("with", {})), key=lambda e: list(e.absolute_path)
@@ -79,8 +78,68 @@ def validate_slides(
     return errs
 
 
+def select_only(only: list[str], entries: list[dict[str, Any]]) -> tuple[set[str], list[str]]:
+    """Resolve `--only` selectors (task 0026) against slide entries: a slide id, or `group:<g>`
+    for every `component: custom` slide whose `with.group` is <g>. -> (ids, unknown selectors)."""
+    ids: set[str] = set()
+    unknown: list[str] = []
+    for sel in only:
+        if sel.startswith("group:"):
+            g = sel[len("group:"):]
+            hit = {e["id"] for e in entries if (e.get("with") or {}).get("group") == g}
+        else:
+            hit = {e["id"] for e in entries if e["id"] == sel}
+        if hit:
+            ids |= hit
+        else:
+            unknown.append(sel)
+    return ids, unknown
+
+
+def _render_custom(prs, base, sl, src: Path, cache: dict[str, Any], images: set[str]):
+    """One `component: custom` slide (task 0029): the module is `custom_<group>.py` when
+    `with.group` names one, else `custom.py`; the slide handed over carries `sources` already
+    converted (`cx.src` objects; `with.sources` stays as written); the declared sources get
+    the footer unless the module opted out (`declare["sources"] = "manual"`) or drew its own;
+    every picture the module places is recorded in `images`."""
+    from pptx.shapes.shapetree import _BaseGroupShapes
+
+    w = sl.get("with") or {}
+    path = customs.module_path(src, w)
+    key = str(path)
+    if key not in cache:
+        cache[key] = _load_module(path, f"deck_custom_{path.stem}")
+    mod = cache[key]
+    srcs = declare.sources(w.get("sources"))
+    slide = dict(sl)
+    slide["sources"] = srcs
+    real = _BaseGroupShapes.add_picture
+
+    def spy(self, image_file, *a, **kw):
+        if isinstance(image_file, (str, Path)):
+            images.add(str(Path(image_file).resolve()))
+        return real(self, image_file, *a, **kw)
+
+    _BaseGroupShapes.add_picture = spy
+    try:
+        made = list(mod.render(prs, base, slide, cx, dk))
+    finally:
+        _BaseGroupShapes.add_picture = real
+    if srcs and customs.sources_mode(path) != "manual":
+        for s in made:
+            names = {sh.name for sh in s.shapes}
+            if "frame-left" in names and not any(n.startswith("source-footer") for n in names):
+                cx.source_footer(s, *srcs)
+    return made, srcs
+
+
 def run(job: dict[str, Any]) -> dict[str, Any]:
     src, out = Path(job["src"]), Path(job["out"])
+    sys.dont_write_bytecode = True  # a build leaves no __pycache__ in src/ (task 0029)
+    if str(src) not in sys.path:
+        sys.path.insert(0, str(src))  # custom modules import their siblings' helpers
+    images: set[str] = set()
+    custom_cache: dict[str, Any] = {}
     notes: dict[str, str] = job.get("notes") or {}
     prs, base = frame.new_deck()
     order: list[Any] = []
@@ -88,6 +147,12 @@ def run(job: dict[str, Any]) -> dict[str, Any]:
     data_used: set[str] = set()
     declare.VISUALS = {k: Path(v) for k, v in (job.get("visuals") or {}).items()}  # task 0009
     custom: list[str] = []
+    entries: list[dict[str, Any]] = []  # slides.yaml entries, for --only selectors
+    custom_srcs: dict[str, list[Any]] = {}
+    wraps: list[str] = []
+    cx.NOTES.clear()
+    brand.set_scale(job.get("scale"))  # deck.yaml `scale:` (components 2.0.0)
+    cx.set_parts(job.get("parts"))  # deck.yaml `parts:`: the contents slide and the progress strips
     if job.get("build", "slides.yaml") == "build.py":
         mod = _load_module(src / "build.py", "deck_build")
         made = mod.build(prs, base, cx, dk)
@@ -105,15 +170,16 @@ def run(job: dict[str, Any]) -> dict[str, Any]:
             except ValueError as exc:
                 return {"error": "slides_invalid", "problems": [str(exc)]}
             data_used |= used
+        entries = slides
         uses: dict[str, str] = job.get("library") or {}
         problems = validate_slides(slides, src, uses)
         if problems:
             return {"error": "slides_invalid", "problems": problems}
-        custom_mod = (
-            _load_module(src / "custom.py", "deck_custom")
-            if (src / "custom.py").is_file()
-            else None
-        )
+        if job.get("only"):  # unknown selectors fail before anything renders
+            _, unknown = select_only(job["only"], slides)
+            if unknown:
+                return {"error": "slides_invalid",
+                        "problems": [f"--only: no slide or group named {u!r}" for u in unknown]}
         section = None  # (number, name) of the current one-row contents section
         for sl in slides:
             if "use" in sl:  # a library slide: its frozen fragment, under this slide's ID
@@ -129,7 +195,15 @@ def run(job: dict[str, Any]) -> dict[str, Any]:
                             "problems": [f"{sl['id']} ({sl['use']}): {type(exc).__name__}: {exc}"],
                         }
             elif sl["component"] == "custom":
-                made = list(custom_mod.render(prs, base, sl, cx, dk))
+                try:
+                    made, custom_srcs[sl["id"]] = _render_custom(
+                        prs, base, sl, src, custom_cache, images
+                    )
+                except (ValueError, KeyError, TypeError) as exc:
+                    return {
+                        "error": "slide_failed",
+                        "problems": [f"{sl['id']}: {type(exc).__name__}: {exc}"],
+                    }
                 custom.append(sl["id"])
             else:
                 try:
@@ -141,21 +215,48 @@ def run(job: dict[str, Any]) -> dict[str, Any]:
                         "error": "slide_failed",
                         "problems": [f"{sl['id']}: {type(exc).__name__}: {exc}"],
                     }
+            wraps += [f"{sl['id']}: {n_}" for n_ in cx.NOTES]
+            cx.NOTES.clear()
             if sl.get("component") == "section_divider":
                 w_ = sl.get("with", {})
                 mods, on = w_.get("modules"), w_.get("module_on")
-                if isinstance(mods, list) and isinstance(on, int) and not w_.get("parts"):
-                    section = (on + 1, mods[on])
+                if isinstance(mods, list) and isinstance(on, int):
+                    if on < 0:  # an overview contents slide: no section is current
+                        section = None
+                    else:
+                        name_ = mods[on]
+                        parts_, pon = w_.get("parts"), w_.get("part_on")
+                        if isinstance(parts_, list) and isinstance(pon, int) and 0 <= pon < len(parts_):
+                            name_ = f"{name_} · {parts_[pon]}"
+                        section = (on + 1, name_)
             elif section is not None:
                 for s in made:
                     frame.section_kicker(s, *section)
             for k, s in enumerate(made, 1):
                 order.append(s)
-                pages.append({"id": sl["id"], "step": k})
+                page = {"id": sl["id"], "step": k}
+                if custom_srcs.get(sl["id"]):
+                    page["sources"] = [str(x) for x in custom_srcs[sl["id"]]]
+                pages.append(page)
     for s, p in zip(order, pages):
         if p["id"] in notes:
             dk.set_notes(s, notes[p["id"]])
-    frame.finish(prs, order)
+    keep = None
+    total_pages = len(order)
+    if job.get("only"):  # a preview of some slides: numbered against the whole deck (task 0026)
+        want, unknown = select_only(job["only"], entries or [{"id": p["id"]} for p in pages])
+        if unknown:
+            return {"error": "slides_invalid",
+                    "problems": [f"--only: no slide or group named {u!r}" for u in unknown]}
+        for i, p in enumerate(pages, 1):
+            p["position"] = i
+        keep_idx = [i for i, p in enumerate(pages) if p["id"] in want]
+        keep = [order[i] for i in keep_idx]
+        frame.finish(prs, order, keep)
+        order = keep
+        pages = [pages[i] for i in keep_idx]
+    else:
+        frame.finish(prs, order)
     overruns = []  # advisory: shapes that run into the clearance above the footer (1.2.0)
     limit = cx.Y1 + int(0.02 * cx.IN)
     for s, p in zip(order, pages):
@@ -170,12 +271,20 @@ def run(job: dict[str, Any]) -> dict[str, Any]:
                     {"id": p["id"], "step": p["step"], "shape": sh.name,
                      "by_in": round((sh.top + sh.height - cx.Y1) / cx.IN, 2)}
                 )
+    for i in images:  # a picture a custom module placed from src/ is a used data file
+        try:
+            data_used.add(Path(i).relative_to(src.resolve()).as_posix())
+        except ValueError:
+            pass
     out.parent.mkdir(parents=True, exist_ok=True)
     prs.save(str(out))
     return {
         "slides": pages,
+        "total_pages": total_pages,
         "data": sorted(data_used),
         "custom": custom,
+        "images": sorted(images),
+        "notes": wraps,
         "overruns": overruns,
         "versions": {
             "engine": dk.ENGINE_VERSION,

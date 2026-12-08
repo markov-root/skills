@@ -42,7 +42,8 @@
       "enum": [
         "online",
         "onsite",
-        "hybrid"
+        "hybrid",
+        "conference"
       ]
     },
     "occasion": {
@@ -157,6 +158,29 @@
                   "type": "string"
                 },
                 "tz": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        },
+        "level": {
+          "description": "The audience's technical level and what it implies for the pitch (vocabulary to define, depth, expected questions), with its evidence.",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "required": [
+                "value"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "value": {
+                  "type": "string"
+                },
+                "source": {
                   "type": "string"
                 }
               }

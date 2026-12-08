@@ -135,7 +135,10 @@ def require_talk(res: Result, repo: Repo, name: str | None) -> Path | None:
             "the working directory is not inside a talk, and no talk was named.",
             repairable=True,
             next="present talk list, then pass the talk name",
+            candidates=[t.name for t in repo.talks()],
         )
+        if res.errors[-1].get("candidates"):
+            res.errors[-1]["message"] += " Talks here: " + ", ".join(res.errors[-1]["candidates"]) + "."
     return found
 
 
@@ -206,30 +209,48 @@ def _module_dir_of(repo: Repo, start: Path) -> Path | None:
     return None
 
 
+def module_candidates(repo: Repo, talk: Path | None = None) -> list[str]:
+    """`<talk>/<module>` for every module of one talk, or of every standard-1 talk."""
+    out = []
+    for t in ([talk] if talk else repo.talks()):
+        mods = t / "modules"
+        if mods.is_dir():
+            out += [f"{t.name}/{m.name}" for m in sorted(mods.iterdir()) if m.is_dir()]
+    return out
+
+
 def require_artifact(res: Result, repo: Repo, ref: str | None, kind: str, *,
                      must_exist: bool = True) -> Path | None:
     """Resolve a script/deck artifact folder.
 
     `ref` may be an artifact path, a module path, `<talk>/<module>`, or a talk with one module;
-    with no ref, the working directory decides. `must_exist=False` (for `new`) accepts a module
-    whose artifact folder has no manifest yet.
+    with no ref, the working directory decides (an artifact, a module, anything inside a module, or a
+    talk with one module). Where it cannot decide, the error lists the candidates. `must_exist=False`
+    (for `new`) accepts a module whose artifact folder has no manifest yet.
     """
+    def ambiguous(talk: Path) -> None:
+        cands = module_candidates(repo, talk)
+        res.error("module_ambiguous",
+                  f"{talk.name} has {len(cands)} modules; name one: {', '.join(cands)}.",
+                  repairable=True, next=f"present {kind} check {cands[0] if cands else talk.name + '/<module>'}",
+                  candidates=cands)
+
     def from_dir(d: Path) -> Path | None:
         d = d.resolve()
         if (d / f"{kind}.yaml").is_file() or (d.name == kind and d.parent.parent.name == "modules"):
             return d
-        if d.parent.name == "modules":
+        if d.parent.name == "modules" and (d.parent.parent / TALK_FILE).is_file():
             return d / kind
-        talk = d if (d / TALK_FILE).is_file() else None
+        mod = _module_dir_of(repo, d)  # anywhere inside a module (src/, the other kind, …)
+        if mod:
+            return mod / kind
+        talk = talk_of(repo, d)  # the talk root, or audience/, docs/, modules/ …
         if talk is not None:
             mods = sorted(p for p in (talk / "modules").iterdir() if p.is_dir()) if (talk / "modules").is_dir() else []
             if len(mods) == 1:
                 return mods[0] / kind
-            res.error("module_ambiguous", f"{talk.name} has {len(mods)} modules; name one.",
-                      repairable=True, next=f"present {kind} … {talk.name}/<module>")
-            return None
-        mod = _module_dir_of(repo, d)
-        return (mod / kind) if mod else None
+            ambiguous(talk)
+        return None
 
     if ref:
         cands = [Path.cwd() / ref, repo.root / ref]
@@ -247,8 +268,12 @@ def require_artifact(res: Result, repo: Repo, ref: str | None, kind: str, *,
     if res.errors:
         return None
     if art is None:
-        res.error("artifact_not_found", f"no {kind} artifact at {ref or 'the working directory'}.",
-                  repairable=True, next=f"present {kind} … <talk>/<module>")
+        mods = module_candidates(repo)
+        where = ref or "the working directory"
+        res.error("artifact_not_found",
+                  f"no {kind} artifact at {where}" + (f"; modules here: {', '.join(mods)}." if mods else "."),
+                  repairable=True, next=f"present {kind} check {mods[0]}" if mods else f"present {kind} new <talk>/<module>",
+                  candidates=mods)
         return None
     if must_exist and not (art / f"{kind}.yaml").is_file():
         res.error("artifact_not_found", f"{repo.rel(art.parent) if art.parent.exists() else art}: no "

@@ -27,7 +27,9 @@ from ..context import (
 
 SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 MODULE_ID = re.compile(r"^[0-9]{2}-[a-z0-9]+(-[a-z0-9]+)*$")
-FORMATS = ("online", "onsite", "hybrid")
+FORMATS = ("online", "onsite", "hybrid", "conference")
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+DATED = re.compile(r"^\d{4}-\d{2}-\d{2}-")
 
 HEADER_START, HEADER_END = (
     "<!-- present:header:start -->",
@@ -61,6 +63,16 @@ def _talk_yaml(slug: str, ns, modules: list[dict[str, Any]]) -> str:
         "# {value: …, source: correspondence/<file>.md}.\n"
     )
     return head + yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=100)
+
+
+def _valid_date(text: str) -> bool:
+    import datetime
+
+    try:
+        datetime.date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
 
 
 def _default_title(ns) -> str:
@@ -432,18 +444,20 @@ def _configure_new(p):
     p.add_argument(
         "slug",
         nargs="?",
-        help="talk folder name; default <format>-<occasion>-<country>",
+        help="talk folder name; default <date>-<format>-<occasion>-<country> (the date leads, so "
+        "folders sort by presentation date)",
     )
     p.add_argument("--format", required=True, choices=FORMATS)
     p.add_argument(
         "--occasion",
         required=True,
-        help="training | conference | briefing | meeting | panel | …",
+        help="training | briefing | meeting | panel | inalco | …",
     )
     p.add_argument("--country", required=True)
     p.add_argument("--title")
     p.add_argument("--language", default="en")
-    p.add_argument("--date", help="YYYY-MM-DD")
+    p.add_argument("--date", help="presentation date YYYY-MM-DD; leads the folder name (required "
+                   "unless the folder name is given)")
     p.add_argument("--minutes", type=int, help="slot length in minutes")
     g = p.add_mutually_exclusive_group()
     g.add_argument("--modules", type=int, help="number of modules (default 1: 01-main)")
@@ -488,7 +502,21 @@ def talk_new(ns, res: Result) -> Result:
                 f"--{field} must be kebab-case: {getattr(ns, field)!r}",
                 repairable=True,
             )
-    expected = f"{ns.format}-{ns.occasion}-{ns.country}"
+    if ns.date and not (DATE_RE.match(ns.date) and _valid_date(ns.date)):
+        return res.error(
+            "argument_invalid",
+            f"--date must be a real date, YYYY-MM-DD: {ns.date!r}",
+            repairable=True,
+        )
+    if not ns.slug and not ns.date:
+        return res.error(
+            "argument_invalid",
+            "--date is required: the folder is named <YYYY-MM-DD>-<format>-<occasion>-<country>, "
+            "led by the presentation date so the latest talk sorts last.",
+            repairable=True,
+            next="present talk new --format … --occasion … --country … --date YYYY-MM-DD",
+        )
+    expected = f"{ns.date}-{ns.format}-{ns.occasion}-{ns.country}" if ns.date else None
     slug = ns.slug or expected
     if not SLUG.match(slug):
         return res.error(
@@ -496,17 +524,17 @@ def talk_new(ns, res: Result) -> Result:
             f"talk name must be kebab-case: {slug!r}",
             repairable=True,
         )
-    if slug != expected:
+    if expected and slug != expected:
         res.warn(
             "naming",
-            f"{slug!r} differs from <format>-<occasion>-<country> = {expected!r}.",
+            f"{slug!r} differs from <date>-<format>-<occasion>-<country> = {expected!r}.",
             next="check the repository's naming ADR",
         )
-    if ns.date and not re.match(r"^\d{4}-\d{2}-\d{2}$", ns.date):
-        return res.error(
-            "argument_invalid",
-            f"--date must be YYYY-MM-DD: {ns.date!r}",
-            repairable=True,
+    elif not expected and not DATED.match(slug):
+        res.warn(
+            "naming",
+            f"{slug!r} does not lead with the presentation date (<YYYY-MM-DD>-<format>-<occasion>-<country>).",
+            next=f"present talk rename {slug} --to <YYYY-MM-DD>-{slug}  (once the date is known)",
         )
     modules = _modules(ns)
     bad = [m["id"] for m in modules if not MODULE_ID.match(m["id"])]
@@ -624,7 +652,93 @@ def talk_new(ns, res: Result) -> Result:
         + (f", {len(records)} records" if allocate else "")
         + ")"
     )
-    res.text.append(f"next: fill {slug}/audience/talk.yaml, then `present talk readme`")
+    res.add_next(["present", "talk", "status", slug], "see what the scaffold still needs; facts go in audience/talk.yaml")
+    return res
+
+
+# --------------------------------------------------------------------------- talk rename
+
+
+def _configure_rename(p):
+    p.add_argument("talk", help="the talk folder to rename (standard-1 or legacy)")
+    p.add_argument("--to", required=True, metavar="NEW-ID",
+                   help="the new folder name, <YYYY-MM-DD>-<format>-<occasion>-<country>")
+    p.add_argument("--dry-run", action="store_true", help="list what would move and change; write nothing")
+
+
+@leaf(
+    "talk",
+    "rename",
+    summary="rename a talk folder and update every live pointer to it",
+    task="0040",
+    configure=_configure_rename,
+    effects=Effects(
+        writes=True,
+        description="`git mv` of the talk folder; rewrites talk.yaml id, the talk's AGENTS.md and docs/README.md, "
+        "the outline sign-off path, presentations.toml, the README talk table, and receipt paths with the "
+        "digests that depend on them. Historical records (handoffs, reviews, changelogs, delivery `talk:`) "
+        "are never rewritten. --dry-run writes nothing.",
+    ),
+)
+def talk_rename(ns, res: Result) -> Result:
+    from .. import rename as rn
+
+    repo = require_repo(res)
+    if repo is None:
+        return res
+    old_name = ns.talk.rstrip("/")
+    legacy = old_name in repo.legacy and (repo.root / old_name).is_dir()
+    if legacy:
+        old = old_name
+    else:
+        talk = require_talk(res, repo, old_name)
+        if talk is None:
+            return res
+        old = talk.name
+    new = ns.to
+    if not SLUG.match(new):
+        return res.error("argument_invalid", f"--to must be kebab-case: {new!r}", repairable=True)
+    if new == old:
+        return res.error("argument_invalid", "--to is the current name; nothing to rename.", repairable=True)
+    if (repo.root / new).exists():
+        return res.error("talk_exists", f"{new}/ already exists.", repairable=False)
+    if not DATED.match(new):
+        res.warn("naming", f"{new!r} does not lead with the presentation date "
+                 "(<YYYY-MM-DD>-<format>-<occasion>-<country>).", next="choose a dated name")
+    data = None
+    if not legacy:
+        data = load_talk(res, repo.root / old)
+        if data is None:
+            return res
+        when = value(data.get("date"))
+        expected = f"{when}-{data['format']}-{data['occasion']}-{data['country']}" if when else None
+        if expected and new != expected:
+            res.warn("naming", f"{new!r} differs from the name talk.yaml implies, {expected!r} "
+                     "(date, format, occasion, country).",
+                     next="use the name talk.yaml implies, or keep this one")
+    plan = rn.plan_scan(repo, old, standard=not legacy)
+    res.data = {"talk": old, "to": new, "legacy": legacy, "dry_run": ns.dry_run,
+                "will_rewrite": plan["live"], "left_as_history": plan["history"]}
+    if ns.dry_run:
+        res.text.append(f"would git mv {old}/ -> {new}/ and rewrite {len(plan['live'])} live file(s); "
+                        f"{len(plan['history'])} historical file(s) name {old} and stay as written")
+        res.text += [f"  rewrite  {f}" for f in plan["live"]]
+        return res
+    out = rn.apply_rename(repo, old, new, standard=not legacy)
+    res.data.update({"moved_with": out["moved_with"], "rewritten": out["changed"],
+                     "digests_followed": out["digests_followed"]})
+    if not legacy:
+        root_readme = repo.root / "README.md"
+        if root_readme.is_file():
+            text = root_readme.read_text(encoding="utf-8")
+            block = replace_block(text, TABLE_START, TABLE_END, talks_table(repo))
+            if block is not None and block != text:
+                root_readme.write_text(block, encoding="utf-8")
+                res.data["rewritten"] = sorted(set(res.data["rewritten"]) | {"README.md"})
+    res.text.append(f"renamed {old}/ -> {new}/ ({out['moved_with']}); rewrote {len(res.data['rewritten'])} file(s); "
+                    f"{len(plan['history'])} historical file(s) still name {old} (kept as records)")
+    if not legacy:
+        res.add_next(["present", "validate", "--talk", new], "confirm the renamed talk still verifies")
     return res
 
 
@@ -757,7 +871,7 @@ def talk_status(ns, res: Result) -> Result:
         res.warn(
             "id_mismatch",
             f"talk.yaml id {data['id']!r} differs from its folder {talk_dir.name!r}.",
-            next=f"set id: {talk_dir.name} in {talk_dir.name}/{TALK_FILE.as_posix()}",
+            next=f"present talk mark {talk_dir.name} --sync-id",
         )
     modules = []
     for m in data["modules"]:

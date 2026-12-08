@@ -1,5 +1,145 @@
 # Changelog
 
+## 0.12.0 — 2026-11-24
+
+The theme release (task 0041; components 2.0.0), from the speaker's review of the INALCO deck v2.1.0
+(R-1..R-14). Full notes: `scripts/cli/present_cli/deck/COMPONENTS-CHANGELOG.md`.
+
+- **One type scale from the theme.** Brand tokens gain `type` roles (title, subtitle, heading, head,
+  body, body_small, caption, source, quote, kicker, numeral, statement, figure, chart_label) with
+  family, size, room size and weight; `deck.yaml` gets `scale: standard|room`. Components read sizes only
+  from the roles; a family or size is a one-place edit. `cx.type(role)` for custom modules; `deck check`
+  warns `type_off_scale` for explicit sizes in them. **Breaking (components 2.0.0):** the room components
+  and `agenda` follow the roles on the standard scale; set `scale: room` for a lecture deck.
+- **Parts, progress, contents.** `deck.yaml parts:` feeds the `section_break` progress strip (`part`,
+  `progress: equal|proportional`) and the new `contents` component from one list.
+- **Model colours and encoding.** Token `roles.models`, `@model:<id>`; charts default to colour encoding
+  with textures off (`encoding: color|texture|both`); legend items take a provider logo; `encoding_mixed`.
+- **Subtitle and `title_wraps`**; **`term_rows`** (details in and out); **room-size rail** (`rail: {size:
+  room}`); **`build: per_item`** for one build per card, row, step or part.
+- Deck manifest: `scale`, `parts`, `acknowledge: [type_off_scale]`. Slides schema: `build`.
+  43 components, 138 gallery slides.
+
+## 0.11.0 — 2026-11-22
+
+Dated talk folders and a `conference` format (task 0040).
+
+- A talk folder is named `<YYYY-MM-DD>-<format>-<occasion>-<country>`: the presentation date leads,
+  so the latest talk sorts last. `present talk new` takes `--date` (required unless a folder name is
+  given); `present validate` warns when a folder does not lead with its `talk.yaml` date.
+- New `format` value `conference` (CLI choices and `talk.schema.json`).
+- `present talk rename <talk> --to <new-id> [--dry-run]`: `git mv` plus every live pointer (`talk.yaml`
+  id, the talk's `AGENTS.md` and `docs/README.md`, outline sign-off path, `presentations.toml`, README
+  table, and receipt paths with the digests that follow: pins, approvals, delivery `receipt_sha256`).
+  Historical records (handoffs, reviews, changelogs, delivery `talk:`) are never rewritten and are listed
+  as `left_as_history`. Legacy talks: folder move and manifest entry only.
+
+## 0.10.0 — 2026-11-22
+
+Slide patterns rebuilt from the Minimalist Marketing template (task 0039; repository task 0009).
+
+- Components 1.10.0: slide patterns from the Minimalist Marketing template, rebuilt natively in the
+  brand tokens (no template font, palette or art): `agenda`, `section_break` (dark/light, mirror,
+  table-of-contents strip), `map_regions` (Natural Earth 110m vendored in `assets/geo/`, highlight
+  by ISO code or region, focus presets, dotted style, pins), `funnel`, `pyramid`, `cycle`,
+  `progress_ring`, `process_flow`, `table` (native), `layout_grid` plus `zones()` / `grid_cells()`.
+  41 components, 114 gallery slides; no 1.9.0 slide draws differently.
+
+## 0.9.0 — 2026-11-22
+
+Upgrade from the INALCO beta test and the Japan pilot reviews (tasks 0023, 0026-0037; 0038 where
+noted). Components 1.6.0 to 1.9.0: full notes in `scripts/cli/present_cli/deck/COMPONENTS-CHANGELOG.md`.
+
+### Talk workflow
+
+- `present talk next [<talk>] [--limit N]` (0031): a read-only ranked work queue (blocker, high,
+  medium, low) from claim concerns, unpinned references, validate findings, unrouted lessons,
+  outline state, src changed since the last bump, unapproved versions, stale-pin decks, parked
+  slides, newer review files, missing delivery records and re-delivery signals; every row carries
+  the exact `argv` to run.
+- `present outline check|sign` (0034): the outline locks before prose. `check` requires the outline
+  record and, per module, beats with a time budget and a reason; `sign --by NAME` appends the
+  sign-off (who, when, SHA-256 of the outline body) to `docs/outline-signoff.yaml`. `present
+  validate` warns (never blocks) when a script version exists and the outline is unsigned, changed
+  since signing or missing.
+- `present talk mark [--status S] [--sync-id] [--dry-run]` and `present delivery record
+  --mark-delivered` (0030): status transitions rewrite one `talk.yaml` line and regenerate the
+  README; no hint tells an agent to hand-edit YAML (a test scans every `next=` in the source).
+- `present script list`, `present deck list`, `present deck park|unpark` (0030): park and unpark
+  move slide blocks between `slides.yaml` and `parked.yaml` as text, storing `restore_after`.
+- `present review status [<talk>]` (0033): indexes `docs/reviews/*.md` against deck versions;
+  reads only version numbers in titles and `## Round <n> (vX → applied in vY)` headings; files
+  with no later deck version are open (`review_open` warning); counts optional `R-<n>` item ids.
+- Discovery: `script`/`deck` commands resolve from the talk root, `modules/`, a module, an artifact
+  or any directory inside one; from the repository root or an ambiguous talk, errors list the
+  candidate talks or modules (`errors[].candidates`).
+- Envelope, additively: top-level `next: [{argv, effect, why, complete}]` and `next_step` beside
+  each error and warning (`effect`: read, write, network, spend, system or manual).
+- `present explain` states the exit-code contract (0 ok, 1 error or blocking, 2 usage, 3 declared
+  not built) as text and as `data.exit_codes`. `present doctor` reports each neighbour skill's
+  version and warns (`neighbour_outdated`) below the minimums in `present_cli/neighbours.py`.
+
+### Claims and sources
+
+- `present claims import --file rows.csv [--start N] [--dry-run]` (0032): ingests a fact-check
+  `rows.csv` into `research/claims.md`. Assigns row IDs, updates matched rows, never marks a row
+  checked without a source and a verbatim quote, never downgrades a checked row, flags UNVERIFIED
+  rows, and is idempotent. Changes to a row's claim, source or status are recorded in
+  `research/corrections.yaml`; the Markdown corrections log (between `present:corrections:begin`/
+  `end` markers) is generated from it.
+- `present claims add <talk> --claim … [--ref …] [--status …] [--notes …] [--dry-run]` (0035):
+  appends one ledger row with the next ID. A typed `literature:`/`dataset:` reference must resolve
+  or the write is refused; a URL is also accepted; `--ref` is optional only for `UNVERIFIED`.
+- `present sources list|check|unused|add [<talk>]` (0028): the source register
+  (`research/sources.yaml`) against the footers of declarative decks (`sources add` registers an entry): uncited register entries,
+  footer sources missing from the register, short-label collisions, `--max-per-slide N`, and (only
+  with `--network`) dead register URLs.
+- `script check` and `script bump` reject writing's `[[SOURCE NEEDED: …]]` marker with a dedicated
+  `format_source_needed` finding that names the fix (an UNVERIFIED ledger row via `claims add`).
+- `knowledge/claims.md`: "One ledger with the writing skill" (status mapping) and "Writing to the
+  ledger"; `knowledge/script-format.md` names the `[[SOURCE NEEDED` case.
+
+### Deck building
+
+- `deck build --dry-run --only ID[,ID|group:NAME…]` (0026): builds just those slides (every slide is
+  still laid out, so the kicker and `n / N` match the full deck); unknown selectors fail before
+  rendering; without `--dry-run` it is refused.
+- `present deck merge <fragment.yaml> [--into REF] [--src DIR] [--replaces a,b] [--after id]
+  [--dry-run]` (0026): merges a builder's fragment into a deck (replaces placeholders, copies
+  `custom_<group>.py`, `data/`, `img/`, keeps the header comment) and refuses, leaving the deck
+  unchanged, on id collision, missing placeholder, duplicate id, missing custom module,
+  schema-invalid result or any machine-local absolute path. It lists every file with its action
+  (`copy`/`identical-skip`) in text and `data.file_actions`; `__pycache__` and `*.pyc` never travel.
+- `present workspace new|list|clean` (0027): private builder workspaces under
+  `~/.cache/present/workspaces/` (never `/tmp`) with a trimmed one-talk copy, a starter
+  `fragment.yaml` and a generated `BRIEF.md`; the talk's `docs/` and `research/claims.md` are copied
+  in read-only as context (0037). `clean` removes only registered workspaces whose marker nonce
+  matches, never follows symlinks.
+- Custom modules (0029): a module may declare `declare = {"with": [...], "sources": "auto"|"manual"}`;
+  `with:` keys are validated (a typo fails naming the key); `with.group` loads `src/custom_<group>.py`
+  directly; `src/` is on the import path; `slide["sources"]` arrives converted and the footer is
+  drawn automatically (opt out with `"sources": "manual"`); sources are listed per slide in
+  `slides.json`; pictures a module places are recorded. A build no longer writes `__pycache__`.
+- Reproducible receipts: inputs exclude `__pycache__`, `*.pyc` and gitignored files under `src/`.
+- Beta-test friction (0037): `slides.yaml` is pre-validated and fails as `slides_yaml_invalid`
+  naming file, line and slide; `present components show <name>` prints one component's argument
+  schema, item shapes, docstring, textures, colour roles and sample YAML; `components gallery` warns
+  (`tokens_neutral`) when it used neutral tokens, shows each component's final build on the contact
+  sheet and writes each slide's sample YAML to `<out>/yaml/`; `deck build --dry-run --out DIR` writes
+  `pages/manifest.json|txt` (page, slide id, build n/N) and a versioned `slides.json` carries the
+  same rows; `with: {ack: custom_used}` or `acknowledge: [custom_used]` in deck.yaml acknowledges an
+  intentional custom slide.
+- Components 1.6.0-1.8.0 (0023, 0036): `capability_index`, `waffle`, `score_table`, `defense_in_depth`,
+  `big_number`, `ladder_focus`, `race_lanes`, `number_line_stat`, `closing_slide`, `icon_dot`;
+  `timeline` `planned`/`date_side`/`axis_break`, `section_divider` kicker with `parts`, `chart_xy`
+  options (`step`, `yerr`, `end_label`, `context`, `hollow`), `callout` default ground `halo`,
+  `footer_wraps` warning; fixes to year ticks, `rail` bounds and `callout` grounds.
+- Components 1.9.0 (0038): chart `highlight`, `data:` reshape from a CSV, `reference_line`, chart
+  `overlays`, `direction`, a one-line `takeaway_below` that fits the footer clearance, stronger and
+  distinct `hatched`/`dotted` textures, `size: room` for `chain`/`cards`/`compare`, and the new
+  `quote_pair`, `numbered_rows`, `grouped_columns`, `continuum` and `equation` components (31
+  components, 70 gallery slides).
+
 ## 0.8.0 — 2026-11-22
 
 Tasks 0024 and 0025, and the Japan pilot closed (tasks 0013, 0014).

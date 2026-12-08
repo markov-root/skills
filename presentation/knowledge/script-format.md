@@ -21,6 +21,9 @@ That is almost two out of every three.
 - **No markers of any kind.** That means no `[Slide 3]`, `[C-07]`, `[CLAIM]`, `[ON SCREEN …]`,
   `[pause]`, HTML comments, block quotes, tables, lists or code. If you would not say it out loud,
   it does not go in this file. `[enforced: present script check; script bump refuses]`
+  That includes `writing`'s `[[SOURCE NEEDED: …]]`: a missing source becomes an `UNVERIFIED`
+  ledger row (`present claims add <talk> --claim "…" --status UNVERIFIED`), anchored in
+  `annotations.yaml`; see `claims.md`. `[enforced: present script check (format_source_needed)]`
 - **No text before the first heading**, and no other heading levels.
 - A long script may be split into several `src/` files, listed in order under `sections:` in
   `script.yaml`.

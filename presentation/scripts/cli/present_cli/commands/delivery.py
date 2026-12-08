@@ -46,6 +46,11 @@ def _configure_record(p):
     p.add_argument("--date", help="YYYY-MM-DD (default today)")
     p.add_argument("--note")
     p.add_argument(
+        "--mark-delivered",
+        action="store_true",
+        help="also set the talk's status to delivered and regenerate its README (`present talk mark`)",
+    )
+    p.add_argument(
         "--materialize",
         type=Path,
         metavar="DIR",
@@ -62,6 +67,7 @@ def _configure_record(p):
     effects=Effects(
         writes=True,
         description="Writes one delivery/<date>[-<module>].yaml (never overwrites); "
+        "--mark-delivered also rewrites talk.yaml status and the README header; "
         "--materialize copies outputs to a directory outside the repository.",
     ),
 )
@@ -175,10 +181,14 @@ def delivery_record(ns, res: Result) -> Result:
             or "no versioned artifacts"
         )
     )
-    if data["status"] != "delivered":
-        res.text.append(
-            f"next: set status: delivered in {talk.name}/audience/talk.yaml, then `present talk readme`"
-        )
+    if data["status"] != "delivered" and ns.mark_delivered:
+        from .transition import mark_talk
+
+        mark_talk(res, repo, talk, status="delivered", sync_id=False, dry_run=False)
+        res.data["record"] = repo.rel(path)
+    elif data["status"] != "delivered":
+        res.add_next(["present", "talk", "mark", talk.name, "--status", "delivered"],
+                     "state that the talk was delivered (also regenerates the README)")
     if ns.materialize is not None:
         res.data["materialized"] = materialize(
             talk, modules, ns.materialize.resolve() / talk.name / date

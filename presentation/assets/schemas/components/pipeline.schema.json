@@ -68,6 +68,10 @@
         ]
       }
     },
+    "subtitle": {
+      "type": "string",
+      "description": "one line under the title (the `subtitle` role). A title that wraps is too long (`title_wraps` warns): shorten it and put the rest here"
+    },
     "takeaway": {
       "description": "the slide's key point: a sentence, or [lead, rest]",
       "oneOf": [
@@ -113,7 +117,8 @@
               "vrule",
               "line",
               "dot",
-              "annotate"
+              "annotate",
+              "icon_dot"
             ]
           },
           "from": {
@@ -157,7 +162,7 @@
                     },
                     "color": {
                       "type": "string",
-                      "pattern": "^@[a-z][a-z0-9_]*$",
+                      "pattern": "^@([a-z][a-z0-9_]*|model:[A-Za-z0-9_.-]+)$",
                       "description": "a colour role, e.g. @accent"
                     },
                     "bold": {
@@ -192,6 +197,13 @@
                     "spacing": {},
                     "line": {},
                     "caps": {
+                      "type": "boolean"
+                    },
+                    "fit": {
+                      "type": "boolean"
+                    },
+                    "role": {},
+                    "italic": {
                       "type": "boolean"
                     }
                   },
@@ -232,7 +244,7 @@
                     "content": {},
                     "color": {
                       "type": "string",
-                      "pattern": "^@[a-z][a-z0-9_]*$",
+                      "pattern": "^@([a-z][a-z0-9_]*|model:[A-Za-z0-9_.-]+)$",
                       "description": "a colour role, e.g. @accent"
                     },
                     "size": {
@@ -251,6 +263,9 @@
                         "right",
                         "thai_distribute"
                       ]
+                    },
+                    "h": {
+                      "type": "number"
                     }
                   },
                   "required": [
@@ -291,7 +306,7 @@
                     },
                     "fill": {
                       "type": "string",
-                      "pattern": "^@[a-z][a-z0-9_]*$",
+                      "pattern": "^@([a-z][a-z0-9_]*|model:[A-Za-z0-9_.-]+)$",
                       "description": "a colour role, e.g. @accent"
                     },
                     "name": {},
@@ -482,7 +497,29 @@
                         "wave"
                       ]
                     },
-                    "tex": {}
+                    "tex": {},
+                    "outline": {},
+                    "dash": {
+                      "oneOf": [
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "enum": [
+                            "dash",
+                            "dash_dot",
+                            "dot",
+                            "long_dash",
+                            "solid",
+                            "square_dot"
+                          ]
+                        }
+                      ]
+                    },
+                    "radius": {},
+                    "weight": {
+                      "type": "number"
+                    }
                   },
                   "required": [
                     "x",
@@ -519,7 +556,7 @@
                     },
                     "color": {
                       "type": "string",
-                      "pattern": "^@[a-z][a-z0-9_]*$",
+                      "pattern": "^@([a-z][a-z0-9_]*|model:[A-Za-z0-9_.-]+)$",
                       "description": "a colour role, e.g. @accent"
                     },
                     "weight": {
@@ -561,7 +598,7 @@
                     },
                     "color": {
                       "type": "string",
-                      "pattern": "^@[a-z][a-z0-9_]*$",
+                      "pattern": "^@([a-z][a-z0-9_]*|model:[A-Za-z0-9_.-]+)$",
                       "description": "a colour role, e.g. @accent"
                     },
                     "weight": {
@@ -606,14 +643,28 @@
                     },
                     "color": {
                       "type": "string",
-                      "pattern": "^@[a-z][a-z0-9_]*$",
+                      "pattern": "^@([a-z][a-z0-9_]*|model:[A-Za-z0-9_.-]+)$",
                       "description": "a colour role, e.g. @accent"
                     },
                     "weight": {
                       "type": "number"
                     },
                     "dash": {
-                      "type": "boolean"
+                      "oneOf": [
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "enum": [
+                            "dash",
+                            "dash_dot",
+                            "dot",
+                            "long_dash",
+                            "solid",
+                            "square_dot"
+                          ]
+                        }
+                      ]
                     },
                     "arrow": {
                       "type": "boolean"
@@ -655,7 +706,7 @@
                     },
                     "fill": {
                       "type": "string",
-                      "pattern": "^@[a-z][a-z0-9_]*$",
+                      "pattern": "^@([a-z][a-z0-9_]*|model:[A-Za-z0-9_.-]+)$",
                       "description": "a colour role, e.g. @accent"
                     },
                     "name": {}
@@ -709,7 +760,7 @@
                     },
                     "color": {
                       "type": "string",
-                      "pattern": "^@[a-z][a-z0-9_]*$",
+                      "pattern": "^@([a-z][a-z0-9_]*|model:[A-Za-z0-9_.-]+)$",
                       "description": "a colour role, e.g. @accent"
                     },
                     "size": {
@@ -730,6 +781,50 @@
                     "x",
                     "y",
                     "head"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "primitive": {
+                  "const": "icon_dot"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "with": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "cx": {
+                      "type": "number"
+                    },
+                    "cy": {
+                      "type": "number"
+                    },
+                    "d": {
+                      "type": "number"
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "color": {
+                      "type": "string",
+                      "pattern": "^@([a-z][a-z0-9_]*|model:[A-Za-z0-9_.-]+)$",
+                      "description": "a colour role, e.g. @accent"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "cx",
+                    "cy",
+                    "d"
                   ]
                 }
               }

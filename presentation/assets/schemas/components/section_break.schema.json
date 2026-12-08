@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "slides.yaml `with` for component section_break (deck)",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "number": {
+      "oneOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "the section number (an integer is shown 01) or a short string"
+    },
+    "subtitle": {
+      "type": "string",
+      "description": "one line under the title (the `subtitle` role). A title that wraps is too long (`title_wraps` warns): shorten it and put the rest here"
+    },
+    "dark": {
+      "type": "boolean"
+    },
+    "mirror": {
+      "type": "boolean"
+    },
+    "outline": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "section names for the table of contents along the foot"
+        },
+        {
+          "type": "string",
+          "pattern": "^@data:"
+        }
+      ]
+    },
+    "outline_on": {},
+    "name": {
+      "type": "string"
+    },
+    "part": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "integer",
+          "minimum": 1
+        }
+      ],
+      "description": "this break's part: an id, a title or a 1-based number in `parts:`"
+    },
+    "parts": {
+      "anyOf": [
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "title"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "weight": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                }
+              }
+            ]
+          },
+          "description": "omit to use the deck's `parts:` (deck.yaml)"
+        },
+        {
+          "type": "string",
+          "pattern": "^@data:"
+        }
+      ]
+    },
+    "progress": {
+      "enum": [
+        "equal",
+        "proportional",
+        false
+      ],
+      "description": "the progress strip along the foot; default `equal` when `part` is given"
+    },
+    "title": {
+      "type": "string",
+      "description": "slide title (sentence case)"
+    },
+    "sources": {
+      "type": "array",
+      "description": "footer sources: strings, or {publisher, title, when, url} or {publisher, dataset, data_to, url}",
+      "items": {
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "publisher": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "when": {
+                "type": "string"
+              },
+              "dataset": {
+                "type": "string"
+              },
+              "data_to": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "short": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "takeaway": {
+      "description": "the slide's key point: a sentence, or [lead, rest]",
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      ]
+    }
+  },
+  "required": [
+    "title"
+  ]
+}

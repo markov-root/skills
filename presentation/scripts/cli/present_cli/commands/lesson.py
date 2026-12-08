@@ -403,10 +403,10 @@ def lesson_new(ns, res: Result) -> Result:
     if declared is None:
         return res.error(
             "lesson_role_undeclared",
-            "docs/engineering.yaml has no lesson role and no "
-            "commented block to enable.",
+            "docs/engineering.yaml has no lesson role and no commented block to enable. "
+            "The role to declare under docs.currency.roles:\n" + LESSON_ROLE_BLOCK,
             repairable=True,
-            next="add to docs.currency.roles:\n" + LESSON_ROLE_BLOCK,
+            next=None,
         )
 
     # Every write below is undone if any step fails: never a half-written record.
@@ -474,7 +474,7 @@ def lesson_new(ns, res: Result) -> Result:
     if target == "talk":
         res.text.append("this talk only: nothing to route.")
     else:
-        res.text.append(f"next: present lesson route {rel}")
+        res.add_next(["present", "lesson", "route", rel], "route the lesson to its owner")
     return res
 
 

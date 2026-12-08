@@ -253,6 +253,25 @@ def handoff_findings(f: Findings, repo: Repo, talk: Path) -> None:
         )
 
 
+def outline_findings(f: Findings, talk: Path) -> None:
+    """The outline locks before prose (task 0034): a script version with no current sign-off is a
+    warning, never blocking."""
+    from . import outline
+
+    if not outline.has_script_version(talk):
+        return
+    sig = outline.signoff_state(talk)
+    where = f"{talk.name}/docs"
+    if sig["state"] == "unsigned":
+        f.add("outline_unsigned", "warning", where, "a script version exists but the outline is not signed "
+              f"(`present outline sign {talk.name} --by <name>`)")
+    elif sig["state"] == "changed":
+        f.add("outline_changed_since_signoff", "warning", where,
+              f"the outline changed after {sig['signed_by']} signed it on {sig['signed_on']}; sign the new text")
+    elif sig["state"] == "missing":
+        f.add("outline_missing", "warning", where, "a script version exists but the talk has no outline record")
+
+
 def standard_talk(repo: Repo, talk: Path) -> Findings:
     f = Findings(talk.name)
     for rel in REQUIRED:
@@ -298,6 +317,16 @@ def standard_talk(repo: Repo, talk: Path) -> Findings:
             "blocking",
             f"{talk.name}/{TALK_FILE.as_posix()}",
             f"id {data['id']!r} differs from the folder name",
+        )
+    when = (data.get("date") or {}).get("value") if isinstance(data.get("date"), dict) else data.get("date")
+    if when and not talk.name.startswith(f"{when}-"):
+        f.add(
+            "talk_name_date",
+            "warning",
+            f"{talk.name}/{TALK_FILE.as_posix()}",
+            f"the folder name should lead with the presentation date {when} "
+            f"(<YYYY-MM-DD>-<format>-<occasion>-<country>)",
+            next=f"present talk rename {talk.name} --to {when}-{data['format']}-{data['occasion']}-{data['country']}",
         )
     pinned = data.get("standard", repo.standard)
     if pinned not in STANDARDS:
@@ -395,6 +424,7 @@ def standard_talk(repo: Repo, talk: Path) -> Findings:
             + (f"; blocking tiers {blocked}" if blocked else ""),
             summary=report["summary"],
         )
+    outline_findings(f, talk)
     for item in library.talk_findings(repo, talk):
         f.add(item["code"], item["severity"], item["where"], item["message"])
     handoff_findings(f, repo, talk)
@@ -592,6 +622,6 @@ def validate(ns, res: Result) -> Result:
             "validation_failed",
             f"{len(blocking)} blocking finding(s)",
             repairable=True,
-            next="present -j validate for the full list",
+            next="present -j validate",
         )
     return res

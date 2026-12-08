@@ -21,6 +21,7 @@ from .doctor import NEIGHBOURS, find_neighbour
 
 # Format findings that break the "spoken words only" contract block a bump; the rest are advisory.
 BLOCKING_FORMAT = {
+    "format_source_needed",
     "format_marker",
     "format_markup",
     "format_code_block",
@@ -276,9 +277,8 @@ def script_new(ns, res: Result) -> Result:
         keep.unlink()
     res.data = {"artifact": repo.rel(art), "files": written}
     res.text.append(f"created {repo.rel(art)} ({len(written)} files)")
-    res.text.append(
-        "next: write src/script.md as '## <slide-id>' sections, then `present script check`"
-    )
+    res.text.append("write src/script.md as '## <slide-id>' sections (spoken words only)")
+    res.add_next(["present", "script", "check", repo.rel(art)], "after writing the sections")
     return res
 
 
@@ -350,7 +350,12 @@ def script_check(ns, res: Result) -> Result:
             f"{len(blocking_fmt)} format finding(s) break the spoken-words-only "
             "contract.",
             repairable=True,
-            next="move markers and markup into src/annotations.yaml",
+            next=(
+                'a missing source is an UNVERIFIED ledger row: present claims add <talk> --claim "…" '
+                "--status UNVERIFIED; then delete the [[SOURCE NEEDED]] marker"
+                if any(f["code"] == "format_source_needed" for f in blocking_fmt)
+                else f"present -j script check {repo.rel(art)}"
+            ),
         )
     blocked = claims.blocking(s, repo.claims["blocking_tiers"])
     if blocked:
@@ -405,7 +410,7 @@ def script_annotate(ns, res: Result) -> Result:
         res.warn(
             "annotations_unresolved",
             f"{c['orphaned']} orphaned, {c['ambiguous']} ambiguous",
-            next="edit src/annotations.yaml (suggestions are never applied automatically)",
+            next=f"present -j script annotate {repo.rel(art)}",
         )
     return res
 

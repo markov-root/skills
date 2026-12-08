@@ -12,7 +12,7 @@ import sys
 from importlib import metadata
 from pathlib import Path
 
-from .. import SKILL_ROOT, STANDARDS, __version__, feedback, formats, schemas
+from .. import SKILL_ROOT, STANDARDS, __version__, feedback, formats, neighbours, schemas
 from ..console import Effects, Result, leaf
 from ..repo import MARKER, find_repo
 
@@ -166,6 +166,17 @@ def doctor(ns, res: Result) -> Result:
                 f"{name}: {rel} not found; {used_for} is unavailable.",
                 next=hint,
             )
+    nbr = neighbours.report(skill_dirs())
+    for n in nbr:
+        if n["state"] == "outdated":
+            res.warn(
+                "neighbour_outdated",
+                f"{n['name']} {n['version']} is below the declared minimum {n['minimum']}; "
+                "features that need the newer release may fail.",
+                next=n["install"],
+            )
+        elif n["state"] == "unknown":
+            res.warn("neighbour_version_unknown", f"{n['name']}: no metadata.version in its SKILL.md at {n['path']}.")
     from ..references import (  # evidence CLIs (task 0022; canonical grammar task 0024)
         find_cli,
         find_datasets_cli,
@@ -261,6 +272,7 @@ def doctor(ns, res: Result) -> Result:
         "standards": list(STANDARDS),
         "core": checks,
         "capabilities": capabilities,
+        "neighbours": nbr,
         "repository": repo_info,
         "feedback": fb,
     }
@@ -270,6 +282,10 @@ def doctor(ns, res: Result) -> Result:
     for c in checks + capabilities:
         res.text.append(
             f"  {'ok ' if c['ok'] else 'MISSING'} {c['name']:<12} {c['detail']}"
+        )
+    for n in nbr:
+        res.text.append(
+            f"  {n['state']:<8} {n['name']:<22} {n['version'] or '—':<8} (minimum {n['minimum']})"
         )
     res.text.append(f"  repository: {repo_info.get('root', 'none found')}")
     ad, col = fb["adapter"], fb["collection"]

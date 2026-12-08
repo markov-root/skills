@@ -53,6 +53,6 @@ def schema_check(ns, res: Result) -> Result:
     res.data = {"path": str(path), "schema": name, "valid": not errs, "errors": errs}
     if errs:
         res.text += [f"{path}: INVALID against {name}"] + [f"  {e}" for e in errs]
-        return res.error("schema_invalid", f"{len(errs)} schema error(s) in {path.name}", repairable=True)
+        return res.error("schema_invalid", f"{len(errs)} schema error(s) in {path.name}; first: {errs[0]}", repairable=True)
     res.text.append(f"{path}: valid ({name})")
     return res

@@ -84,6 +84,24 @@ for a single sentence, leaving a tall empty column, is the failure this rule exi
 | statement slide | ≤ 28 pt |
 | footer source | 9 pt |
 
+**One scale, set once.** Every size comes from the brand tokens' `type.roles` (title, subtitle,
+heading, head, body, body_small, caption, source, quote, kicker, numeral, statement, figure,
+chart_label), never from a component or a slide. A deck chooses its scale in `deck.yaml`:
+`scale: standard` (the table above) or `scale: room` (a lecture room: body 18 pt, heads 18-26 pt, caps
+13 pt, numerals 28 pt, a 4.2 in rail). Changing a family or a size is one edit in the token file. A
+custom module reads `cx.type(role).size`; `deck check` warns `type_off_scale` for a hard-coded size.
+Do not enlarge or shrink type slide by slide to make something fit: shorten the text, split the slide,
+or give the title a `subtitle:` (a title that wraps is too long).
+
+**Where we are.** List the talk's parts once in `deck.yaml parts:`. A `contents` slide after the intro
+shows them; every `section_break` with a `part:` shows how far through the talk the audience is, as a
+progress strip (equal segments, or `proportional` to each part's `weight`).
+
+**Details in and out.** To define terms without cluttering a slide, use `term_rows`: the bullets stay
+for the audience to read from, and the definition sits in a dark square beside the current row for one
+build, then goes. Colour tells models apart (`roles.models`); texture only when asked; the accent
+highlight is the exception.
+
 | Element (rendered visual, 1920 px wide) | Size |
 | --- | --- |
 | ticks and axis text | 17–20 px |

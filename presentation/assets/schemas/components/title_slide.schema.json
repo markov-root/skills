@@ -10,7 +10,10 @@
     "of": {
       "type": "number"
     },
-    "subtitle": {},
+    "subtitle": {
+      "type": "string",
+      "description": "one line under the title (the `subtitle` role). A title that wraps is too long (`title_wraps` warns): shorten it and put the rest here"
+    },
     "speaker": {
       "type": "string"
     },

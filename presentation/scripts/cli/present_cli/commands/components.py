@@ -31,7 +31,7 @@ def resolve_tokens(
             res.warn(
                 "tokens_missing",
                 f"presentations.toml names {rel}, which does not exist; using the neutral tokens.",
-                next=f"create {rel} (token schema: present schema list)",
+                next="present schema list",
             )
     return None, repo, "neutral"
 
@@ -113,13 +113,22 @@ def gallery(ns, res: Result) -> Result:
         return res.error(
             "gallery_failed", str(exc), repairable=False, next=exc.detail[-300:] or None
         )
+    if label == "neutral":
+        res.warn(
+            "tokens_neutral",
+            "this gallery uses the neutral tokens, not a brand (no repository brand.tokens found or given).",
+            next="present components gallery --tokens <path/to/tokens.json>",
+        )
     comps = sorted({s["component"] for s in data["slides"]})
     res.data = {
         **data,
         "out": str(out),
         "tokens_label": label,
+        "tokens_path": str(tokens) if tokens else "neutral",
+        "yaml_dir": str(out / "yaml"),
         "component_count": len(comps),
     }
+    res.text.append(f"tokens: {tokens if tokens else 'neutral (the skill default; --tokens <file> for a brand)'}")
     res.text.append(
         f"gallery: {len(comps)} components, {len(data['slides'])} slides, components {data['components']}, "
         f"tokens {label} ({data['tokens']['sha256'][:12]})"
@@ -127,6 +136,62 @@ def gallery(ns, res: Result) -> Result:
     res.text.append(
         f"  {data.get('contact_sheet') or (str(out) + '/gallery.pptx (not rendered)')}"
     )
+    res.text.append(f"  sample YAML per slide: {out}/yaml/<slide id>.yaml")
+    return res
+
+
+def _configure_show(p):
+    p.add_argument("component", help="a component name, e.g. cards, chart_bar (underscores or hyphens)")
+    p.add_argument("--tokens", type=Path, help="token file (default: the repository's brand.tokens, else neutral)")
+
+
+@leaf(
+    "components",
+    "show",
+    summary="show one component's YAML shape: sample, arguments, item shapes, legend kinds, colour roles",
+    task="0037",
+    configure=_configure_show,
+    effects=Effects(description="Reads the component library and the gallery samples in a worker process. Writes nothing."),
+)
+def show(ns, res: Result) -> Result:
+    from ..deck import run
+
+    name = ns.component.strip().replace("-", "_")
+    tokens, repo, label = resolve_tokens(res, ns.tokens)
+    if res.errors:
+        return res
+    try:
+        d = run.worker(["describe", name], tokens=tokens, repo=repo)
+    except run.WorkerError as exc:
+        known = exc.data.get("known")
+        if known:
+            return res.error(
+                "component_unknown",
+                f"no component {ns.component!r}. Components: {', '.join(known)}.",
+                repairable=True,
+                next="present components show <name>",
+            )
+        return res.error("show_failed", str(exc), repairable=False, next=exc.detail[-300:] or None)
+    res.data = d
+    res.text.append(f"{d['component']} ({d['kind']}; tokens {label}) with: arguments")
+    if d["doc"]:
+        res.text += ["", *d["doc"].splitlines()]
+    res.text.append("")
+    for a in d["arguments"]:
+        line = f"  {a['name']}{' *' if a['required'] else ''}: {a['type']}"
+        if "default" in a:
+            line += f" (default {a['default']})"
+        if a["description"]:
+            line += f" - {a['description']}"
+        res.text.append(line)
+        for sh in a.get("item_shapes", []):
+            res.text.append(f"      item shape (from the sample): {sh}")
+    res.text.append("  (* required)")
+    res.text.append(f"overlays: {'accepted' if d['accepts_overlays'] else 'not accepted'}")
+    res.text.append("legend kinds / textures: " + ", ".join(d["legend_kinds"]))
+    res.text.append("colours: write a role as \"@<role>\"; accepted: " + ", ".join(d["colour_roles"]))
+    for smp in d["samples"]:
+        res.text += ["", f"sample ({smp['id']}):", *["  " + ln for ln in smp["yaml"].splitlines()]]
     return res
 
 
