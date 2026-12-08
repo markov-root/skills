@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
+import subprocess
 
 from situational_awareness import cache as cache_analysis
 from situational_awareness import config, core, registry
@@ -37,7 +39,33 @@ def _context_reading():
     )
 
 
-def combine(ctx, quota, cache=None) -> dict:
+def read_spend() -> dict | None:
+    """The team-spend axis (task 0060 AC-2): `team spend --json` through its published
+    contract — a CLI edge, never an import of team's code. Advisory like the cache axis:
+    cumulative spend informs, it never binds (a budget already spent cannot be unspent).
+    Returns None when team is absent or unusable (degrades cleanly)."""
+    team = shutil.which("team")
+    if team is None:
+        return None
+    try:
+        proc = subprocess.run(
+            [team, "spend", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return None
+        envelope = json.loads(proc.stdout)
+    except (OSError, json.JSONDecodeError, subprocess.TimeoutExpired):
+        return None
+    if not isinstance(envelope, dict) or not envelope.get("ok"):
+        return None
+    return envelope
+
+
+def combine(ctx, quota, cache=None, spend=None) -> dict:
     """Pure merge of a context Reading and a quota QuotaReading (either may be None/
     degraded). Returns {binding, action, exit_code, message, context, quota}."""
     ctx_ok = ctx is not None
@@ -54,6 +82,7 @@ def combine(ctx, quota, cache=None) -> dict:
             "context": {"status": "no_data"},
             "quota": quota if isinstance(quota, dict) else {"status": "no_data"},
             "cache": cache.to_dict() if cache is not None else {"status": "no_data"},
+            "spend": spend if spend is not None else {"status": "no_data"},
         }
 
     if ctx_sev > q_sev:
@@ -79,11 +108,16 @@ def combine(ctx, quota, cache=None) -> dict:
         else "quota n/a"
     )
     cache_str = f"cache {cache.hit_ratio:.0%}" if cache is not None else "cache n/a"
+    if spend is not None:
+        cost = (spend.get("totals") or {}).get("cost_usd")
+        spend_str = f"spend ${cost:.2f}" if isinstance(cost, (int, float)) else "spend"
+    else:
+        spend_str = "spend n/a"
     return {
         "binding": binding,
         "action": action,
         "exit_code": _EXIT_BY_SEV[max(sev, 0)],
-        "message": f"[{ctx_str} · {q_str} · {cache_str}] → {binding} binding: {action}",
+        "message": f"[{ctx_str} · {q_str} · {cache_str} · {spend_str}] → {binding} binding: {action}",
         "context": ctx.to_dict() if ctx_ok else {"status": "no_data"},
         "quota": quota.to_dict()
         if q_ok
@@ -91,6 +125,9 @@ def combine(ctx, quota, cache=None) -> dict:
         # Cache is an advisory resource axis. It never overrides a context/quota
         # action because a cold cache is inefficient, not a reason to stop work.
         "cache": cache.to_dict() if cache is not None else {"status": "no_data"},
+        # Team spend (task 0060 AC-2) is advisory the same way: cumulative spend on
+        # team's call records, read through team's published contract.
+        "spend": spend if spend is not None else {"status": "no_data"},
     }
 
 
@@ -117,8 +154,12 @@ def main(argv: list[str] | None = None) -> int:
         cache = cache_analysis.read_current()
     except Exception:  # noqa: BLE001
         cache = None
+    try:
+        spend = read_spend()
+    except Exception:  # noqa: BLE001
+        spend = None
 
-    merged = combine(ctx, quota, cache)
+    merged = combine(ctx, quota, cache, spend=spend)
     if not args.quiet:
         if args.json:
             print(json.dumps(merged, indent=2))

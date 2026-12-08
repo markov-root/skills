@@ -55,6 +55,34 @@ class Window:
 
 
 @dataclass
+class Credits:
+    """A credit budget (task 0060): dollars, not a time window. A period-capped key
+    (limit_reset daily/weekly/monthly) carries a real `resets_at`; a lifetime cap or
+    pay-as-you-go budget has none — top-up is the only reset."""
+
+    limit_usd: float
+    used_usd: float | None
+    remaining_usd: float
+    used_pct: float
+    remaining_pct: float
+    limit_reset: str | None = None  # daily | weekly | monthly | None (lifetime cap)
+    resets_at: int | None = None  # next period start (UTC) when a period is set
+    available: bool = True
+
+    def to_dict(self) -> dict:
+        return {
+            "available": self.available,
+            "limit_usd": self.limit_usd,
+            "limit_reset": self.limit_reset,
+            "used_usd": self.used_usd,
+            "remaining_usd": self.remaining_usd,
+            "used_pct": self.used_pct,
+            "remaining_pct": self.remaining_pct,
+            "resets_at": self.resets_at,
+        }
+
+
+@dataclass
 class QuotaReading:
     status: str  # ok | no_cache | no_rate_limits
     action: str  # continue | wind_down | wait_for_reset
@@ -70,6 +98,7 @@ class QuotaReading:
     provider: str = "claude-code"
     source: str = "statusline"
     relaxation: dict | None = None  # near-reset relaxation state (None ⇒ disabled)
+    credits: Credits | None = None  # credit-budget window (task 0060; None ⇒ none)
 
     def to_dict(self) -> dict:
         return {
@@ -86,4 +115,5 @@ class QuotaReading:
             "forecast": self.forecast,
             "provider": self.provider,
             "source": self.source,
+            "credits": self.credits.to_dict() if self.credits else None,
         }

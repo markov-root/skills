@@ -19,6 +19,7 @@ from situational_awareness.quota.models import (
     EXIT_WAIT,
     EXIT_WIND_DOWN,
     WINDOW_SECONDS,
+    Credits,
     QuotaReading,
     Window,
 )
@@ -172,6 +173,20 @@ def build_reading(
 
     fh = rate_limits.get("five_hour") or {}
     sd = rate_limits.get("seven_day") or {}
+    credits_raw = rate_limits.get("credits") or {}
+    credits = (
+        Credits(
+            limit_usd=float(credits_raw["limit_usd"]),
+            used_usd=credits_raw.get("used_usd"),
+            remaining_usd=float(credits_raw.get("remaining_usd") or 0.0),
+            used_pct=float(credits_raw.get("used_pct") or 0.0),
+            remaining_pct=float(credits_raw.get("remaining_pct") or 0.0),
+            limit_reset=credits_raw.get("limit_reset"),
+            resets_at=credits_raw.get("resets_at"),
+        )
+        if credits_raw.get("available")
+        else None
+    )
     available5 = bool(fh) and fh.get("available", True) is not False
     available7 = bool(sd) and sd.get("available", True) is not False
     u5 = _clamp_pct(fh.get("used_percentage", 0))
@@ -206,22 +221,35 @@ def build_reading(
     rate7, _ = burn(history, "d7u", "d7r", window_s, now)
     eta5, eta7 = eta(u5, eff_max5, rate5), eta(u7, eff_max7, rate7)
 
+    # The credit budget (task 0060) is a long-horizon constraint with NO reset: it
+    # uses the conservative (7-day) threshold pair as a used%-ladder and never
+    # relaxes — there is no reset boundary to ramp toward.
+    over_credits = credits is not None and _ge(credits.used_pct, th["max_7d"])
+    warn_credits = credits is not None and _ge(credits.used_pct, th["warn_7d"])
+
     over, sec_ok = False, 0
     if available5 and _ge(u5, eff_max5):
         over, sec_ok = True, max(sec_ok, rin5 or 0)
     if available7 and _ge(u7, eff_max7):
         over, sec_ok = True, max(sec_ok, rin7 or 0)
+    if over_credits:
+        over, sec_ok = True, max(sec_ok, _resets_in(credits.resets_at, now) or 0)
     if over:
         action, exit_code = "wait_for_reset", EXIT_WAIT
-    elif (available5 and _ge(u5, eff_warn5)) or (available7 and _ge(u7, eff_warn7)):
+    elif warn_credits or (available5 and _ge(u5, eff_warn5)) or (available7 and _ge(u7, eff_warn7)):
         action, sec_ok = "wind_down", 0
         exit_code = EXIT_WIND_DOWN if fail_on_warn else EXIT_CONTINUE
     else:
         action, sec_ok, exit_code = "continue", 0, EXIT_CONTINUE
 
-    binding = _binding(
-        u5, u7, eff_max5, eff_max7, rin5, rin7, eta5, eta7, over, available5, available7
-    )
+    if over_credits or warn_credits:
+        binding = "credits"
+    elif credits is not None and not (available5 or available7):
+        binding = "credits"  # the only live axis — even when its action is 'continue'
+    else:
+        binding = _binding(
+            u5, u7, eff_max5, eff_max7, rin5, rin7, eta5, eta7, over, available5, available7
+        )
     relaxation = {
         "enabled": relax,
         "ceiling": ceiling,
@@ -285,6 +313,7 @@ def build_reading(
         exit_code=exit_code,
         provider=provider,
         source=source,
+        credits=credits,
     )
 
 
@@ -308,6 +337,6 @@ def read_quota(
         reader.load_history() if is_claude else [],
         reader.load_marks(),
         provider=provider,
-        source="statusline" if is_claude else "transcript",
+        source="statusline" if is_claude else ("credits-api" if provider == "openrouter" else "transcript"),
         **kw,
     )

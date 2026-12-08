@@ -2,8 +2,8 @@
 0 continue · 11 wind_down (with --fail-on-warn) · 10 wait_for_reset · 3 no data · 2 error.
 
 Deltas from the .sh (docs/lessons/0003 + audit 0001): fixed the flagged bugs; `--wait`
-polls in short increments instead of one 6h sleep; `--refresh` actually waits for a
-fresh write (feature-detects instead of pinning a version).
+polls in short increments instead of one 6h sleep; `--refresh` runs one minimal
+interactive turn when the reading is stale and waits for its rate limits.
 """
 
 from __future__ import annotations
@@ -12,13 +12,14 @@ import argparse
 import datetime
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
 import time
 
 from situational_awareness import registry
-from situational_awareness.quota import analysis, reader
+from situational_awareness.quota import analysis, capture, openrouter, reader
 from situational_awareness.quota.models import (
     DEFAULT_RELAX,
     DEFAULT_THRESHOLDS,
@@ -95,7 +96,10 @@ def _human(r) -> str:
         )
     act = r.action
     if act == "wait_for_reset":
-        act += f" — stop; {r.binding} resets in {_fmt_dur(r.seconds_until_ok)}"
+        if r.binding == "credits" and r.credits is not None and r.credits.resets_at is None:
+            act += " — stop; credit budget exhausted (no reset: top up the key to continue)"
+        else:
+            act += f" — stop; {r.binding} resets in {_fmt_dur(r.seconds_until_ok)}"
     elif act == "wind_down":
         act += " — finish current item, checkpoint (soft threshold hit)"
     lines.append(f"  ACTION : {act}")
@@ -111,48 +115,94 @@ def _validate_thresholds(th: dict) -> str | None:  # fix #9
     return None
 
 
-def _maybe_refresh(quiet: bool) -> None:
-    """Best-effort live refresh: nudge a fresh statusline write and WAIT for it
-    (fix #3 — the .sh fired-and-forgot, a race). Feature-detects (fix #8): if the
-    binary/flag isn't there, we just proceed on cache."""
-    try:
-        before = reader.LATEST.stat().st_mtime
-    except OSError:
-        before = 0.0
-    claude = shutil.which("claude")
-    if claude is None:
-        if not quiet:
-            print(
-                "usage-check: --refresh unavailable (no claude binary); using cache",
-                file=sys.stderr,
-            )
-        return
-    try:
-        subprocess.Popen(
-            [claude, "-p", "/usage"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-    except OSError:
-        if not quiet:
-            print(
-                "usage-check: --refresh failed to launch claude; using cache",
-                file=sys.stderr,
-            )
-        return
-    deadline = time.time() + 10
-    while time.time() < deadline:
-        time.sleep(0.5)
-        try:
-            if reader.LATEST.stat().st_mtime > before:
-                return
-        except OSError:
-            pass
+REFRESH_TIMEOUT_S = 40
+_REFRESH_SOCKET = "usage-check-refresh"
+_REFRESH_PROMPT = "Reply with exactly: OK"
+
+
+def _note(quiet: bool, msg: str) -> None:
     if not quiet:
-        print(
-            "usage-check: --refresh saw no fresh write within 10s; using cache",
-            file=sys.stderr,
-        )
+        print(f"usage-check: {msg}", file=sys.stderr)
+
+
+def _fresh_rate_limits(path, since: float) -> dict | None:
+    """rate_limits from the probe's capture file once written after `since`."""
+    try:
+        if path.stat().st_mtime < since:
+            return None
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    rl = data.get("rate_limits") if isinstance(data, dict) else None
+    return data if isinstance(rl, dict) and rl else None
+
+
+def _maybe_refresh(quiet: bool, max_age: int, timeout: float = REFRESH_TIMEOUT_S) -> None:
+    """Best-effort live refresh for Claude Code, usable with no interactive session.
+
+    Rate limits reach the statusline only in an interactive session after an API
+    response; headless `claude -p` never runs the statusline, so the old
+    `claude -p /usage` nudge could not freshen a stale cache (Anki decks task 0070).
+    When the cached reading is already fresh this does nothing. Otherwise it starts
+    one minimal interactive turn (haiku, no tools, no user/project settings, hooks or
+    MCP servers) on a private tmux socket in the current directory, whose statusline
+    writes to a private capture file, waits for rate_limits, stores them as the
+    cache and kills the session. The turn costs a little quota. The current
+    directory must be one Claude Code already trusts; otherwise the trust prompt
+    blocks the turn and the refresh times out, leaving the reading stale.
+    """
+    _rl, age, status = reader.load_latest()
+    if status == "ok" and age is not None and age <= max_age:
+        return
+    claude, tmux = shutil.which("claude"), shutil.which("tmux")
+    if claude is None or tmux is None:
+        missing = "claude" if claude is None else "tmux"
+        _note(quiet, f"--refresh unavailable (no {missing} binary); using cache")
+        return
+    probe = reader.DIR / "refresh"
+    try:
+        probe.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        _note(quiet, f"--refresh cannot create {probe}: {e}; using cache")
+        return
+    capture_file = probe / f"statusline-{os.getpid()}.json"
+    part = capture_file.with_name(capture_file.name + ".tmp")
+    statusline = f"cat > {shlex.quote(str(part))} && mv -f {shlex.quote(str(part))} {shlex.quote(str(capture_file))}"
+    settings = json.dumps({"statusLine": {"type": "command", "command": statusline}})
+    session = f"refresh-{os.getpid()}"
+    sock = [tmux, "-L", _REFRESH_SOCKET]
+    started = time.time()
+    try:
+        subprocess.run(
+            sock + ["new-session", "-d", "-s", session, "-x", "200", "-y", "50", "-c", os.getcwd(), "--",
+                    claude, "--model", "haiku", "--setting-sources", "", "--settings", settings,
+                    "--tools", "", "--strict-mcp-config", _REFRESH_PROMPT],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15,
+        )  # fmt: skip
+    except (OSError, subprocess.SubprocessError):
+        _note(quiet, "--refresh failed to start a claude session; using cache")
+        return
+    try:
+        deadline = started + timeout
+        while time.time() < deadline:
+            time.sleep(0.5)
+            data = _fresh_rate_limits(capture_file, started)
+            if data is not None:
+                try:
+                    capture.store(data)
+                except OSError as e:
+                    _note(quiet, f"--refresh could not write the cache: {e}; using cache")
+                return
+        _note(quiet, f"--refresh saw no rate limits within {timeout:g}s (untrusted directory or claude not logged in?); using cache")
+    finally:
+        subprocess.run(sock + ["kill-session", "-t", session],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False)  # fmt: skip
+        for f in (capture_file, part):
+            try:
+                f.unlink()
+            except OSError:
+                pass
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -160,7 +210,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="usage-check",
         description="Report provider subscription quota (5h + weekly).",
     )
-    ap.add_argument("--provider", choices=("claude-code", "codex", "opencode"))
+    ap.add_argument("--provider", choices=("claude-code", "codex", "opencode", "openrouter"))
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--quiet", action="store_true", help="exit code only")
     ap.add_argument(
@@ -182,7 +232,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--refresh",
         action="store_true",
-        help="nudge a fresh statusline write and wait for it",
+        help="if the reading is stale, run one minimal claude turn to freshen it (costs a little quota)",
     )
     ap.add_argument(
         "--wait", action="store_true", help="if wait_for_reset, poll until reset"
@@ -211,10 +261,15 @@ def main(argv: list[str] | None = None) -> int:
     provider_name = args.provider or (
         "codex" if os.environ.get("CODEX_THREAD_ID") else "claude-code"
     )
-    provider = registry.get(provider_name)
-    session_path = (
-        provider.locate("current") if provider_name != "claude-code" else None
-    )
+    if provider_name == "openrouter":
+        # Quota-only provider: the credits API is the source; no transcript exists,
+        # so there is no context provider to locate (task 0060).
+        provider, session_path = None, None
+    else:
+        provider = registry.get(provider_name)
+        session_path = (
+            provider.locate("current") if provider_name != "claude-code" else None
+        )
 
     th = {
         "warn_5h": args.warn_5h,
@@ -243,7 +298,7 @@ def main(argv: list[str] | None = None) -> int:
         return _do_mark(args.mark, args.quiet, provider_name, session_path)
 
     if args.refresh and provider_name == "claude-code":
-        _maybe_refresh(args.quiet)
+        _maybe_refresh(args.quiet, args.max_age)
 
     kw = {
         "thresholds": th,
@@ -261,20 +316,35 @@ def main(argv: list[str] | None = None) -> int:
         if not args.quiet:
             print(f"usage-check: error: {e}", file=sys.stderr)
         return EXIT_ERROR
-
-    if isinstance(r, dict):  # degraded (no_cache / no_rate_limits)
+    if isinstance(r, dict):  # degraded (no_cache / no_rate_limits / no_limit / unreachable)
         if not args.quiet:
+            if r.get("detail"):
+                parenthetical = f"({r['detail']})"
+            elif provider_name == "claude-code":
+                parenthetical = "(Pro/Max only, after first API response)"
+            elif provider_name == "openrouter":
+                parenthetical = f"({openrouter.DETAILS.get(r['status'], '')})".replace(" ()", "")
+            else:
+                parenthetical = ""
             (
                 print(json.dumps(r))
                 if args.json
-                else print(
-                    f"usage-check: {r['status']} (Pro/Max only, after first API response)",
-                    file=sys.stderr,
-                )
+                else print(f"usage-check: {r['status']} {parenthetical}".rstrip(), file=sys.stderr)
             )
         return EXIT_NO_DATA
 
     if args.wait and r.action == "wait_for_reset":
+        if r.binding == "credits" and r.credits is not None and r.credits.resets_at is None:
+            # A lifetime-exhausted credit budget can never reset: sleeping and returning
+            # success would claim a window elapsed and authorize a spend. Keep exit 10
+            # with the honest diagnostic (OCR round 2).
+            if not args.quiet:
+                print(
+                    "usage-check: credit budget exhausted, no reset exists "
+                    "(top up the key to continue); not waiting",
+                    file=sys.stderr,
+                )
+            return r.exit_code
         return _do_wait(r, args)
 
     if not args.quiet:

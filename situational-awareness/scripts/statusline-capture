@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Claude Code statusLine command (situational-awareness, Anki decks task 0071): caches the
+# statusline JSON for usage-check through situational_awareness.quota.capture (keeps the highest
+# quota figure per window, ignores payloads without rate limits), then renders the status line
+# with the script named by SITUATIONAL_AWARENESS_STATUSLINE_RENDER
+# (default ~/.claude/statusline-command.sh). Never fails the status line.
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+input=$(cat)
+printf '%s' "$input" | PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}" \
+  python3 -m situational_awareness.quota.capture >/dev/null 2>&1 || true
+render="${SITUATIONAL_AWARENESS_STATUSLINE_RENDER:-$HOME/.claude/statusline-command.sh}"
+if [ -f "$render" ]; then
+  printf '%s' "$input" | sh "$render"
+fi

@@ -15,7 +15,7 @@ description: >-
   SUBSUMES the old `usage-check` skill.
 license: Apache-2.0
 metadata:
-  version: "0.2.2"
+  version: "0.5.0"
 ---
 
 # situational-awareness
@@ -79,6 +79,7 @@ compaction is disabled or the task needs stricter preservation.
 usage-check                    # 5h + weekly: % left, reset clock, burn-rate, ETA→90%
 usage-check --json             # action ∈ continue|wind_down|wait_for_reset; binding; forecast
 usage-check --provider codex   # force source attribution when auto-detection is unavailable
+usage-check --provider openrouter  # OpenRouter credits: remaining credit + action (key from env or pi auth)
 usage-check --quiet; echo $?   # gate: 0 continue · 11 wind_down (+--fail-on-warn) · 10 wait · 3 no-data
 usage-check --mark LABEL       # per-iteration calibration → learns %/cycle, iters_left
 usage-check --wait             # if wait_for_reset, poll until the window resets
@@ -91,20 +92,32 @@ threshold ramps from the configured max toward a 99.9% ceiling over the final ~4
 reset is imminent — e.g. 95% weekly with <24h left keeps working rather than `wait_for_reset`.
 Default-on and reported under `relaxation` in `--json`; disable with `--no-reset-relax`, tune with
 `--relax-ceiling`/`--relax-fraction`. Claude quota comes from its statusline
-capture; Codex quota comes from the active transcript and follows live reset epochs. A provider may
+capture: point Claude Code's `statusLine` command at `scripts/statusline-capture`, which caches the
+JSON for usage-check (keeping the highest figure per window across sessions and ignoring renders
+without rate limits) and then renders `~/.claude/statusline-command.sh` (override with
+`SITUATIONAL_AWARENESS_STATUSLINE_RENDER`). Codex quota comes from the active transcript and follows live reset epochs. A provider may
 expose only one window; unavailable windows stay `n/a`. OpenCode quota remains unavailable unless
-its upstream exposes a normalized subscription window.
+its upstream exposes a normalized subscription window. OpenRouter (`--provider openrouter`) reads
+its credits API live (`/api/v1/key`, no model call): a period-capped key (limit_reset
+monthly/weekly/daily) reports remaining credit from `limit_remaining` (never lifetime `usage` vs a
+period cap) and the next reset in UTC — binding `credits`; exhausted → `wait_for_reset` with a
+real reset time. A lifetime cap or pay-as-you-go key (no limit) reports `resets_at: null` (top-up
+is the only reset) or exits 3 with a status detail. The key resolves
+from `OPENROUTER_API_KEY`, then pi's `auth.json`, then
+`~/.config/situational-awareness/openrouter.env` (0600) — never printed, never a shared house key.
 
 ### `budget` — fused view (context + quota, one binding action)
 
 ```bash
-budget                         # [ctx 67% · 5h 58% wk 11% · cache 92%] → quota binding
-budget --json                  # {binding, action, context{…}, quota{…}, cache{…}}
+budget                         # [ctx 67% · 5h 58% wk 11% · cache 92% · spend $0.42] → quota binding
+budget --json                  # {binding, action, context{…}, quota{…}, cache{…}, spend{…}}
 ```
 
 Neither number alone tells you what to do: compacting fixes context but not quota;
 waiting for reset fixes quota but not context. `budget` picks whichever binds and adds
-cache as an advisory efficiency axis.
+cache as an advisory efficiency axis. When the `team` CLI is on PATH it adds team's
+cumulative call spend (`team spend --json`, its published contract) as a second advisory
+axis; when team is absent the axis degrades to `spend: no_data` — it never blocks.
 
 ### `cache-check` — prompt-cache efficiency
 
@@ -144,7 +157,11 @@ changed files, and open tasks with the standard baked in.
 ## Notes
 
 - Ordinary checks read local harness state and require no ambient API keys. `usage-check --refresh`
-  invokes the installed Claude CLI; `--mark` writes local pacing data; configured feedback adapters
+  does nothing while the reading is fresh; when it is stale it runs one minimal interactive Claude
+  turn (haiku, no tools, hooks or MCP servers) in a private tmux session from the current directory
+  and stores the rate limits it reports, so it works from cron or systemd with no live session. It
+  costs a little quota, needs `tmux`, and the current directory must already be trusted by Claude
+  Code (otherwise it times out and the reading stays stale); `--mark` writes local pacing data; configured feedback adapters
   can write privacy-screened lifecycle metadata.
 - Context number is one turn stale and resets on compaction; statusline-based window
   detection applies only to your current session.

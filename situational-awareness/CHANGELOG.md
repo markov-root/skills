@@ -2,6 +2,35 @@
 
 This changelog records changes to the installable `situational-awareness` Agent Skill artifact.
 
+## 0.5.0 — 2026-12-04
+
+- New `scripts/statusline-capture`, the Claude Code `statusLine` command, replacing the
+  machine-local `~/.claude/usage/statusline-capture.sh`. Every session wrote that one cache, so the
+  cached quota flipped between sessions' lagging snapshots and a new session's first render (no
+  `rate_limits`) blanked it, giving quota-gated jobs false deltas and unknown readings. The capture
+  now keeps the highest figure per reset window, never steps back to an earlier window, ignores
+  payloads without rate limits, serialises writers with a lock, and keeps the throttled, bounded
+  history. `usage-check --refresh` stores its probe reading through the same path.
+
+## 0.4.0 — 2026-12-04
+
+- `usage-check --refresh` now works with no interactive session (cron, systemd). The old nudge ran
+  `claude -p /usage`, which never runs the statusline, so a stale reading stayed stale. It now does
+  nothing while the reading is fresh, and otherwise runs one minimal interactive turn (haiku, no
+  tools, no settings, hooks or MCP servers) on a private tmux socket in the current directory,
+  stores the reported rate limits in `latest.json` plus one history sample, and kills the session.
+  Costs a little quota; needs `tmux` and a directory Claude Code already trusts.
+
+## 0.3.0 — 2026-11-24
+
+- `usage-check --provider openrouter`: OpenRouter key credits from the key endpoint (`limit`,
+  `limit_reset`, `limit_remaining`); the period cap drives `continue`/`wind_down`/`wait_for_reset`
+  with a real `resets_at` (next day/week/month start, UTC). The key is read from the environment,
+  pi's auth file or a 0600 env file and is never printed. No cap → exit 3 `no_limit`.
+- `budget` shows team spend (`team spend --json`) as an advisory `spend` axis; it never changes the
+  binding axis or the action, and degrades to `no_data` when `team` is absent.
+- `__version__` realigned with the artifact version.
+
 ## 0.2.2 — 2026-09-06
 
 - Prefer a verified PATH launcher; resolve portable fallback scripts from the loaded SKILL.md location without assuming an installation directory.

@@ -19,6 +19,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from situational_awareness.quota import openrouter
+
 DIR = Path(os.environ.get("SITUATIONAL_AWARENESS_USAGE_DIR", Path.home() / ".claude" / "usage"))
 LATEST = DIR / "latest.json"
 HISTORY = DIR / "history.jsonl"
@@ -131,6 +133,8 @@ def load_latest(
     now = now if now is not None else time.time()
     if provider == "codex":
         return _load_codex_latest(session_path, now)
+    if provider == "openrouter":
+        return openrouter.load(now=now)
     if provider != "claude-code":
         return None, None, "no_rate_limits"
     try:
