@@ -37,3 +37,9 @@ write has an ownership receipt; partial filesystem failures remain diagnosable.
 Use the installed artifact for normal operation. Passing a source directory is
 an explicit development choice; the receipt records that path, and it may differ
 from what harnesses load. There is no implicit live-source switching or watcher.
+
+`--bin-dir` must be on PATH: a launcher outside it is never selected, so the plan
+reports a `problems` entry and conflicts (removal is exempt). `commands` lists every
+command declared by an installed skill and what PATH selects for it: `owned` (a
+healthy Manager launcher), `owned-broken`, `unmanaged` (a hand-made link or another
+tool answers to the name), or `absent`. `doctor` includes the same view.

@@ -10,6 +10,11 @@
 - **MCPM** — https://mcpm.sh/ — MCP management and client integration remain
   upstream responsibilities. Manager does not write MCP client configurations.
 
-Re-verify placement, exclusions, flags, and harness roots when changing the pinned
-Vercel adapter. Record actual versions and isolated installation evidence; current
+  In 1.5.23 `remove` keeps the shared copy while any other detected agent's
+  install path exists; for a universal agent that path is the shared copy itself.
+  pi is a non-universal agent (`.pi/skills`, detected by `~/.pi/agent`). Checked
+  2026-11-22 against the cached `dist/cli.mjs` and the real isolated integration.
+
+Re-verify placement, exclusions, flags, harness roots, and the universal-agent
+table in `scripts/manager/environment.py` when changing the pinned Vercel adapter. Record actual versions and isolated installation evidence; current
 documentation alone does not prove installed behavior.

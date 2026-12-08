@@ -149,6 +149,12 @@ def cli_plan(env, root, bin_dir, adopt=False, remove=False):
                 "declaration": command,
             }
         )
+    problems = []
+    if not remove and not on_path(bin_dir):
+        # A launcher outside PATH is never selected; doctor would report it broken.
+        problems.append(
+            f"{bin_dir} is not on PATH; add it to PATH or pass --bin-dir with a PATH directory"
+        )
     return {
         "kind": "cli-plan",
         "skill": name,
@@ -157,8 +163,67 @@ def cli_plan(env, root, bin_dir, adopt=False, remove=False):
         "adopt": adopt,
         "remove": remove,
         "items": items,
-        "status": "conflict" if any(i["conflict"] for i in items) else "planned",
+        "problems": problems,
+        "status": "conflict"
+        if problems or any(i["conflict"] for i in items)
+        else "planned",
     }
+
+
+def on_path(directory):
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        if not entry:
+            continue
+        try:
+            if Path(entry).expanduser().resolve() == Path(directory).resolve():
+                return True
+        except (OSError, RuntimeError):
+            continue
+    return False
+
+
+def command_inventory(env, roots):
+    """Declared commands of installed skills and what PATH selects for each.
+
+    ``owned``: a Manager launcher this state recorded; ``unmanaged``: something else
+    answers to the name (a hand-made link or another tool); ``absent``: not on PATH.
+    """
+    def real(path):
+        try:
+            return str(Path(path).resolve())
+        except (OSError, RuntimeError):
+            return str(path)
+
+    # Compare resolved paths: PATH may spell a launcher's directory differently.
+    owned = {real(p) for p in env.state()["launchers"]}
+    healthy = {real(item["path"]): item["status"] for item in health(env)}
+    results = []
+    for name, root in sorted(roots.items()):
+        try:
+            _, commands = declarations(root)
+        except (OSError, ValueError, KeyError) as exc:
+            results.append({"skill": name, "root": str(root), "error": str(exc)})
+            continue
+        for command in commands:
+            selected = shutil.which(command["command"])
+            if selected is None:
+                status = "absent"
+            elif real(selected) in owned:
+                status = (
+                    "owned" if healthy.get(real(selected)) == "healthy" else "owned-broken"
+                )
+            else:
+                status = "unmanaged"
+            results.append(
+                {
+                    "skill": name,
+                    "command": command["command"],
+                    "status": status,
+                    "selected_on_path": selected,
+                    "resolves_to": str(Path(selected).resolve()) if selected else None,
+                }
+            )
+    return results
 
 
 def cli_apply(env, supplied):

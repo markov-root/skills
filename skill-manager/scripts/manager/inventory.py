@@ -59,12 +59,14 @@ def inventory(env, selected=None):
     for name in sorted(names):
         exposures = {}
         hashes = set()
+        versions = set()
         for harness, paths in roots.items():
             candidates = [observations[str(p / name)] for p in paths]
             present = [c for c in candidates if c["status"] == "present"]
             physical = {c["resolved"] for c in present}
             for c in present:
                 hashes.add(c["hash"])
+                versions.add(c.get("version") or "unknown")
             status = "absent"
             if any(c["status"] in ("broken", "unavailable") for c in candidates):
                 status = "broken"
@@ -81,6 +83,10 @@ def inventory(env, selected=None):
                 "name": name,
                 "harnesses": exposures,
                 "divergent": len(hashes) > 1,
+                # Always a string or null; the full set is in installed_versions.
+                "installed_version": next(iter(versions)) if len(versions) == 1 else None,
+                "installed_versions": sorted(versions),
+                "installed_hash": next(iter(hashes)) if len(hashes) == 1 else None,
                 "managed": name in state["skills"],
                 "source": state["skills"].get(name, {}).get("source"),
                 "source_evidence": "manager-receipt"

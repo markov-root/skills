@@ -8,26 +8,56 @@ import shutil
 import subprocess
 import sys
 
-from .artifacts import Refusal, artifact
-from .environment import Environment, atomic_json
+from .artifacts import Refusal, artifact, identity
+from .environment import HARNESSES, Environment, atomic_json
 from .inventory import compact, inventory
-from .launchers import cli_apply, cli_plan, health
-from .sync import apply, plan, remove
+from .inventory import observe
+from .launchers import cli_apply, cli_plan, command_inventory, health
+from .onboard import onboard
+from .sync import adopt, apply, plan, remove
+
+# Drift states that need no action: no local source exists to compare against.
+SETTLED = {"current", "upstream", "no-source"}
 
 COMMANDS = {
-    "list": "Show installed skill content and harness exposure",
+    "list": "Show installed skills, versions, source state and harness exposure",
+    "outdated": "List managed skills whose source differs from the installed copy",
     "diff": "Compare an exact source artifact with installed copies",
     "sync": "Preview or apply a source-to-install synchronization",
+    "adopt": "Record a receipt for an install already identical to its source",
+    "onboard": "Register installed skills the Manager does not track yet (preview; --apply)",
     "doctor": "Report observed installation and owned PATH health",
+    "commands": "Show declared skill commands and what PATH selects for each",
     "cli": "Preview or apply declared optional PATH launchers",
     "remove": "Preview or remove unchanged managed installations",
     "finish": "Validate, plan/sync, and run an installed-artifact smoke command",
 }
+HARNESS_LABELS = {
+    "claude-code": "Claude",
+    "codex": "Codex",
+    "opencode": "OpenCode",
+    "pi": "Pi",
+}
+STATUS_LABELS = {
+    "present": "ok",
+    "absent": "-",
+    "broken": "BROKEN",
+    "ambiguous": "AMBIG",
+}
+
+
+def release():
+    try:
+        return identity(Path(__file__).resolve().parents[2])["version"] or "unknown"
+    except (OSError, ValueError):
+        return "unknown"
 
 
 def parser():
     root = argparse.ArgumentParser(description=__doc__)
-    root.add_argument("--version", action="version", version="skill-manager 0.1.0")
+    root.add_argument(
+        "--version", action="version", version=f"skill-manager {release()}"
+    )
     commands = root.add_subparsers(dest="command", required=True)
     for name, help_text in COMMANDS.items():
         p = commands.add_parser(name, help=help_text)
@@ -39,10 +69,28 @@ def parser():
             "--skills-command",
             help="JSON argv for the upstream CLI; default pins skills@1.5.23",
         )
-        if name in ("list", "doctor", "remove"):
+        if name == "onboard":
+            p.add_argument(
+                "targets",
+                nargs="*",
+                help="skill names or source artifact directories; default: every unmanaged install",
+            )
+            p.add_argument(
+                "--search",
+                action="append",
+                default=[],
+                type=Path,
+                help="directory holding <name>/public, <name>/<name> or <name> sources (repeatable)",
+            )
+            p.add_argument("--apply", action="store_true", help="perform the plan")
+        if name in ("list", "doctor", "remove", "outdated", "commands"):
             p.add_argument("name", nargs=None if name == "remove" else "?")
-        if name in ("diff", "sync", "finish", "cli"):
+        if name in ("diff", "sync", "finish", "cli", "adopt"):
             p.add_argument("source", type=Path, nargs="?" if name == "sync" else None)
+        if name == "list":
+            p.add_argument(
+                "--verbose", action="store_true", help="also print every observed path"
+            )
         if name in ("sync", "finish", "cli", "remove"):
             p.add_argument(
                 "--apply", action="store_true", help="perform the reviewed operation"
@@ -167,11 +215,100 @@ def finish(env, args):
     }, 0 if success else 1
 
 
+def origin_drift(env, name, record):
+    """State of a skill recorded without a local source (upstream or installed-only)."""
+    origin = record["origin"]
+    observed = [observe(p) for p in env.placement(name).values()]
+    present = [o for o in observed if o["status"] == "present"]
+    versions = sorted({o.get("version") or "unknown" for o in present})
+    changed = not present or any(o["hash"] != record["source"]["hash"] for o in present)
+    if changed:
+        status = "changed"
+        step = "the only installed copy changed since onboarding; inspect it with `skill-manager list --verbose`"
+    elif origin["kind"] == "upstream":
+        status = "upstream"
+        step = (
+            f"from {origin.get('source', 'a remote source')}; `npx skills check` reports "
+            "upstream updates (never update a local fork this way)"
+        )
+    else:
+        status = "no-source"
+        step = (
+            "give it a source, then `skill-manager onboard <source> --apply` "
+            "(adopts an identical copy; a differing one is listed for review)"
+        )
+    return {
+        "name": name,
+        "status": status,
+        "origin": origin,
+        "source": record["source"]["path"],
+        "source_version": record["source"].get("version"),
+        "installed_version": versions[0] if len(versions) == 1 else None,
+        "installed_versions": versions,
+        "next": step,
+    }
+
+
+def drift(env, name, record):
+    """Source state of one managed skill, with the command that resolves it."""
+    if record.get("origin"):
+        return origin_drift(env, name, record)
+    source = record["source"]["path"]
+    try:
+        current = plan(env, source)
+    except (OSError, ValueError, RuntimeError) as exc:
+        return {
+            "name": name,
+            "status": "unavailable: " + str(exc),
+            "source": source,
+            "next": "restore the source, or `skill-manager remove " + name + "`",
+        }
+    if current["conflicts"]:
+        status, step = "conflict", f"skill-manager diff {source} --text"
+    elif any(c["changes"] for c in current["comparisons"]):
+        status, step = "stale", f"skill-manager sync {source} --apply"
+    else:
+        status, step = "current", None
+    installed = sorted(
+        {c.get("version") or "unknown" for c in current["targets"] if c["status"] == "present"}
+    )
+    return {
+        "name": name,
+        "status": status,
+        "source": source,
+        "source_version": current["source"]["version"],
+        "installed_version": installed[0] if len(installed) == 1 else None,
+        "installed_versions": installed,
+        "next": step,
+    }
+
+
+def drifts(env, name=None):
+    return [
+        drift(env, skill, record)
+        for skill, record in sorted(env.state()["skills"].items())
+        if name in (None, skill)
+    ]
+
+
+def installed_roots(result):
+    """Installed artifact directory per skill, preferring the shared placement."""
+    roots = {}
+    for obs in result["observations"]:
+        if obs["status"] == "present" and obs.get("category") == "user":
+            name = obs.get("name")
+            if name and (name not in roots or "/.agents/" in obs["path"]):
+                roots[name] = obs["resolved"]
+    return roots
+
+
 def execute(args):
     command = json.loads(args.skills_command) if args.skills_command else None
     env = Environment(args.scope, args.project_root, args.state_dir, command)
     if args.command in ("list", "doctor"):
-        result = compact(inventory(env, args.name))
+        result = inventory(env, args.name)
+        roots = installed_roots(result)
+        result = compact(result)
         bad = bool(result["unavailable_roots"]) or any(
             s["divergent"]
             or any(
@@ -179,39 +316,70 @@ def execute(args):
             )
             for s in result["skills"]
         )
+        result["source_drift"] = drifts(env, args.name)
+        states = {d["name"]: d for d in result["source_drift"]}
+        for skill in result["skills"]:
+            known = states.get(skill["name"])
+            skill["state"] = known["status"] if known else "unmanaged"
+            skill["source_version"] = known.get("source_version") if known else None
+        if args.command == "list":
+            result["verbose"] = args.verbose
         if args.command == "doctor":
             result["path_health"] = health(env)
+            result["commands"] = command_inventory(env, roots)
             result["upstream_executable"] = shutil.which(env.command[0])
             result["last_operation"] = (
                 json.loads((env.state_dir / "last-operation.json").read_text())
                 if (env.state_dir / "last-operation.json").exists()
                 else None
             )
-            result["source_drift"] = []
-            for name, record in env.state()["skills"].items():
-                if args.name and args.name != name:
-                    continue
-                try:
-                    current = plan(env, record["source"]["path"])
-                    status = (
-                        "conflict"
-                        if current["conflicts"]
-                        else "stale"
-                        if any(c["changes"] for c in current["comparisons"])
-                        else "current"
-                    )
-                except (OSError, ValueError) as exc:
-                    status = "unavailable: " + str(exc)
-                result["source_drift"].append({"name": name, "status": status})
             bad |= (
                 any(x["status"] != "healthy" for x in result["path_health"])
-                or any(x["status"] != "current" for x in result["source_drift"])
+                or any(x["status"] not in SETTLED for x in result["source_drift"])
                 or result["upstream_executable"] is None
                 or (result["last_operation"] or {}).get("status")
                 in ("partial", "in-progress")
             )
         result["status"] = "issues" if bad else "observed"
         return result, 1 if bad else 0
+    if args.command == "outdated":
+        found = drifts(env, args.name)
+        outdated = [d for d in found if d["status"] not in SETTLED]
+        unmanaged = sorted(
+            s["name"] for s in inventory(env, args.name)["skills"] if not s["managed"]
+        )
+        return {
+            "status": "outdated" if outdated else "current",
+            "outdated": outdated,
+            "current": [d["name"] for d in found if d["status"] == "current"],
+            "without_local_source": [
+                {"name": d["name"], "status": d["status"], "next": d["next"]}
+                for d in found
+                if d["status"] in ("upstream", "no-source")
+            ],
+            "unmanaged": unmanaged,
+            "unmanaged_next": "skill-manager onboard --search <source-root> registers them"
+            if unmanaged
+            else None,
+        }, 1 if outdated else 0
+    if args.command == "commands":
+        roots = installed_roots(inventory(env, args.name))
+        found = command_inventory(env, roots)
+        return {
+            "status": "observed",
+            "commands": found,
+            "limitations": [
+                "Only commands declared in an installed skill's assets/cli.json are listed."
+            ],
+        }, 0
+    if args.command == "onboard":
+        result = onboard(env, args.targets, args.search, args.apply)
+        # 3: something needs review before it can be registered; 1: an apply failed.
+        pending = set(result["needs_attention"]) - set(result["failed"])
+        return result, 3 if pending else 1 if result["failed"] else 0
+    if args.command == "adopt":
+        result = adopt(env, args.source)
+        return result, 1 if result["status"] == "partial" else 0
     if args.command == "finish":
         return finish(env, args)
     if args.command == "remove":
@@ -251,37 +419,120 @@ def execute(args):
     return result, code
 
 
-def human(result):
-    print("skill-manager:", result.get("status", result.get("kind", "result")))
-    if "skills" in result:
-        print(f"{'Skill':30} {'Claude':12} {'Codex':12} {'OpenCode':12} Source")
-        for s in result["skills"]:
-            states = [
-                s["harnesses"][h]["status"]
-                for h in ("claude-code", "codex", "opencode")
-            ]
-            source = (s["source"] or {}).get("path", "unknown")
-            print(
-                f"{s['name']:30} {states[0]:12} {states[1]:12} {states[2]:12} {source}"
-            )
+def human_inventory(result):
+    header = f"{'Skill':28} {'Installed':10} {'Source':10} {'State':11}"
+    print(header + " " + " ".join(f"{HARNESS_LABELS[h]:8}" for h in HARNESSES))
+    for s in result["skills"]:
+        installed = s.get("installed_version")
+        if installed is None and len(s.get("installed_versions", [])) > 1:
+            installed = "MIXED"
+        cells = " ".join(
+            f"{STATUS_LABELS.get(s['harnesses'][h]['status'], s['harnesses'][h]['status']):8}"
+            for h in HARNESSES
+        )
+        state = s["state"] if not s["divergent"] else "DIVERGENT"
+        print(
+            f"{s['name']:28} {installed or '?':10} {s.get('source_version') or '-':10} "
+            f"{state[:11]:11} {cells}"
+        )
+    if result.get("verbose"):
         for obs in result.get("observations", []):
             if obs["status"] == "present":
                 print(
-                    f"  {obs.get('name')}: version={obs.get('version') or 'unknown'} hash={obs['hash'][:12]} {obs['path']}"
+                    f"  {obs.get('name')}: version={obs.get('version') or 'unknown'} "
+                    f"hash={obs['hash'][:12]} {obs['path']}"
                 )
-        for key in ("unavailable_roots", "path_health", "source_drift"):
-            if result.get(key):
-                print(key + ": " + json.dumps(result[key], ensure_ascii=False))
+    for drift_item in result.get("source_drift", []):
+        if drift_item["next"] and drift_item["status"] not in SETTLED:
+            print(
+                f"{drift_item['status']}: {drift_item['name']} -> {drift_item['next']}"
+            )
+    unmanaged = [s["name"] for s in result["skills"] if s["state"] == "unmanaged"]
+    if unmanaged:
+        print(
+            f"{len(unmanaged)} unmanaged (no receipt); "
+            "`skill-manager onboard --search <source-root>` registers them"
+        )
+    if result.get("unavailable_roots"):
+        print("unavailable_roots: " + json.dumps(result["unavailable_roots"]))
+    for item in result.get("path_health", []):
+        if item["status"] != "healthy":
+            print(f"launcher {item['status']}: {item['path']}")
+    for item in result.get("commands", []):
+        if item.get("status") in ("unmanaged", "owned-broken") or item.get("error"):
+            print(
+                f"command {item.get('status', 'error')}: {item.get('command', item.get('skill'))}"
+            )
+    last = result.get("last_operation")
+    if last and last.get("status") in ("partial", "in-progress"):
+        print(
+            f"last operation {last['status']}: inspect last-operation.json before retrying"
+        )
+
+
+def human_plan(result):
+    print("Source:", result["source"]["path"])
+    shown = {}
+    for c in result["comparisons"]:
+        key = (c.get("resolved"), json.dumps(c["changes"], sort_keys=True))
+        if c.get("resolved") and key in shown:
+            print(f"{c['classification']}: {c['path']} (same copy as {shown[key]})")
+            continue
+        shown[key] = c["path"]
+        print(c["classification"] + ": " + c["path"])
+        for change in c["changes"]:
+            print(f"  {change['change']:8} {change['path']}")
+    for c in result["conflicts"]:
+        print("CONFLICT:", c["path"], c["reason"])
+        for path in c.get("files", []) + c.get("installed_only", []):
+            print("  " + path)
+        print("  fix: " + c["resolution"])
+    for entry in result.get("text_diffs", []):
+        print(entry.get("diff", entry.get("note", "")))
+
+
+def human(result):
+    print("skill-manager:", result.get("status", result.get("kind", "result")))
+    if "skills" in result:
+        human_inventory(result)
     elif "comparisons" in result:
-        print("Source:", result["source"]["path"])
-        for c in result["comparisons"]:
-            print(c["classification"] + ": " + c["path"])
-            for change in c["changes"]:
-                print(f"  {change['change']:8} {change['path']}")
-        for c in result["conflicts"]:
-            print("CONFLICT:", c["path"], c["reason"])
-        for entry in result.get("text_diffs", []):
-            print(entry.get("diff", entry.get("note", "")))
+        human_plan(result)
+    elif result.get("command") == "outdated":
+        for d in result["outdated"]:
+            print(
+                f"{d['name']:28} {d.get('installed_version') or '?':10} -> "
+                f"{d.get('source_version') or '?':10} {d['status']}: {d['next']}"
+            )
+        for d in result.get("without_local_source", []):
+            print(f"{d['name']:28} {d['status']}: {d['next']}")
+        if result["unmanaged"]:
+            print(
+                f"{len(result['unmanaged'])} unmanaged: "
+                + ", ".join(result["unmanaged"])
+            )
+            print(result["unmanaged_next"])
+    elif result.get("command") == "onboard":
+        for item in result["items"]:
+            detail = item.get("error") or item.get("next") or item.get("source") or item.get("installed") or ""
+            outcome = f" -> {item['result']}" if "result" in item else ""
+            print(f"{item['name']:28} {item['action']:8} {item.get('origin', '-'):15} {detail}{outcome}")
+            reasons = {}
+            for c in item.get("conflicts", []):
+                reasons.setdefault((c["reason"], c["resolution"]), []).append(c["path"])
+            for (reason, resolution), paths in reasons.items():
+                print(f"  CONFLICT {reason}: " + ", ".join(paths))
+                print(f"  fix: {resolution}")
+        if result["kind"] == "onboard-plan" and result["items"]:
+            print("preview only; rerun with --apply to register")
+    elif result.get("command") == "commands":
+        for item in result["commands"]:
+            if item.get("error"):
+                print(f"{item['skill']:28} error: {item['error']}")
+            else:
+                print(
+                    f"{item['command']:28} {item['status']:12} "
+                    f"{item['selected_on_path'] or '-'}"
+                )
     else:
         print(json.dumps(result, indent=2, ensure_ascii=False))
 
@@ -290,8 +541,20 @@ def main(argv=None):
     args = parser().parse_args(argv)
     try:
         result, code = execute(args)
-    except (Refusal, OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+    except (Refusal, OSError, ValueError, RuntimeError) as exc:
+        # RuntimeError: Path.resolve() on a symlink loop is bad input, not a defect.
         result, code = {"status": "refused", "error": str(exc)}, 3
+    except (KeyError, TypeError, AttributeError) as exc:
+        # Not a policy refusal: a malformed input file or a Manager defect.
+        result, code = (
+            {
+                "status": "error",
+                "error": f"{type(exc).__name__}: {exc}",
+                "next": "check any --plan file you supplied; otherwise report it with "
+                "`skill-feedback bug skill-manager`",
+            },
+            4,
+        )
     except KeyboardInterrupt:
         result, code = (
             {

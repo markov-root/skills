@@ -18,7 +18,9 @@ free functional check over `--help` when the skill provides one. `INSTALL_DIR` a
 Validation failure prevents sync. Installed smoke failure reports failure even
 if copying succeeded. PATH health is separate from runtime smoke and is reported
 separately; invoking `cli` remains an explicit optional operation. `doctor` checks
-observed installations, saved source drift, owned launchers, and the last operation.
+observed installations, saved source drift (each stale or conflicting skill with
+the command that resolves it), owned launchers, declared commands, and the last
+operation; `outdated` is the narrow version-skew view of the same drift.
 Neither command proves a currently running agent reloaded skill instructions.
 
 This release uses an explicit completion command. An editor watcher or development

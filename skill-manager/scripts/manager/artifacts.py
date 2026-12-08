@@ -11,6 +11,19 @@ NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 # Vercel 1.5.23 excludes these runtime artifacts. Other files are significant.
 IGNORED_DIRS = {".git", "__pycache__", "__pypackages__"}
 IGNORED_FILES = {"metadata.json"}
+# Development byproducts Vercel would copy into every installation.
+CRUFT_DIRS = {
+    ".ruff_cache",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".tox",
+    ".nox",
+    ".venv",
+    "node_modules",
+    ".ipynb_checkpoints",
+}
+CRUFT_FILES = {".DS_Store", "Thumbs.db"}
+CRUFT_SUFFIXES = (".pyc", ".pyo")
 
 
 class Refusal(ValueError):
@@ -29,11 +42,18 @@ def scalar(value):
     value = value.strip()
     if value.startswith('"'):
         try:
-            return json.loads(value)
+            parsed, end = json.JSONDecoder().raw_decode(value)
         except ValueError as exc:
             raise Refusal("unsupported quoted YAML scalar") from exc
-    if value.startswith("'") and value.endswith("'"):
-        return value[1:-1].replace("''", "'")
+        rest = value[end:].strip()
+        if not isinstance(parsed, str) or (rest and not rest.startswith("#")):
+            raise Refusal("unsupported quoted YAML scalar")
+        return parsed
+    if value.startswith("'"):
+        match = re.match(r"'((?:[^']|'')*)'\s*(#.*)?\Z", value)
+        if not match:
+            raise Refusal("unsupported quoted YAML scalar")
+        return match[1].replace("''", "'")
     return value.split(" #", 1)[0].strip()
 
 
@@ -94,9 +114,44 @@ def snapshot(path):
     return {"hash": digest(files), "files": files}
 
 
+def cruft(files):
+    """Paths of development byproducts in a snapshot manifest."""
+    found = set()
+    for relative in files:
+        parts = relative.split("/")
+        hit = next((i for i, part in enumerate(parts) if part in CRUFT_DIRS), None)
+        if hit is not None:
+            found.add("/".join(parts[: hit + 1]))
+        elif parts[-1] in CRUFT_FILES or parts[-1].endswith(CRUFT_SUFFIXES):
+            found.add(relative)
+    return sorted(found)
+
+
+def inside_dev_workspace(root):
+    """True when root sits under a skill workspace's dev/ tree (``<skill>/dev/...``).
+
+    A directory merely named ``dev`` elsewhere in the path (``/home/dev``) is fine; a
+    workspace's dev/ has a sibling installable artifact holding SKILL.md.
+    """
+    for ancestor in root.parents:
+        if ancestor.name != "dev":
+            continue
+        try:
+            siblings = [p for p in ancestor.parent.iterdir() if p.name != "dev"]
+        except OSError:
+            continue
+        if any((p / "SKILL.md").is_file() for p in siblings if p.is_dir()):
+            return True
+    return False
+
+
 def artifact(path):
     root = Path(path).expanduser().resolve(strict=True)
-    if "dev" in root.parts or not (root / "SKILL.md").is_file():
+    if (
+        root.name == "dev"
+        or inside_dev_workspace(root)
+        or not (root / "SKILL.md").is_file()
+    ):
         raise Refusal(
             "select the exact installable artifact containing SKILL.md, outside dev"
         )

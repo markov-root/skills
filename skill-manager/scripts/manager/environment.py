@@ -9,7 +9,37 @@ import tempfile
 
 from .artifacts import Refusal
 
-HARNESSES = ("claude-code", "codex", "opencode")
+HARNESSES = ("claude-code", "codex", "opencode", "pi")
+# Vercel places these; pi gets a link instead because Vercel copies into its directory.
+VERCEL_AGENTS = ("claude-code", "codex", "opencode")
+# Harnesses that read only their own directory get a link to the shared placement.
+LINKED = ("codex", "opencode", "pi")
+
+
+# Vercel skills 1.5.23 "universal" agents (project directory .agents/skills) and
+# their global directory; None means Vercel falls back to the shared directory.
+# Re-derive from the pinned adapter's agent table whenever the pin changes.
+UNIVERSAL_AGENTS = {
+    "amp": "{config}/agents/skills",
+    "antigravity": "{home}/.gemini/antigravity/skills",
+    "antigravity-cli": "{home}/.gemini/antigravity-cli/skills",
+    "cline": "{home}/.agents/skills",
+    "codex": "{codex}/skills",
+    "cursor": "{home}/.cursor/skills",
+    "deepagents": "{home}/.deepagents/agent/skills",
+    "dexto": "{home}/.agents/skills",
+    "firebender": "{home}/.firebender/skills",
+    "gemini-cli": "{home}/.gemini/skills",
+    "github-copilot": "{home}/.copilot/skills",
+    "kimi-code-cli": "{home}/.agents/skills",
+    "loaf": "{home}/.agents/skills",
+    "opencode": "{config}/opencode/skills",
+    "replit": "{config}/agents/skills",
+    "warp": "{home}/.agents/skills",
+    "zed": "{home}/.agents/skills",
+    "promptscript": None,
+    "universal": "{config}/agents/skills",
+}
 
 
 class Environment:
@@ -30,6 +60,7 @@ class Environment:
                 "claude-code": self.project / ".claude/skills",
                 "codex": self.project / ".codex/skills",
                 "opencode": self.project / ".opencode/skills",
+                "pi": self.project / ".pi/skills",
             }
             default = self.project / ".skill-manager/v1"
         else:
@@ -45,6 +76,10 @@ class Environment:
                     os.environ.get("XDG_CONFIG_HOME") or self.home / ".config"
                 )
                 / "opencode/skills",
+                "pi": Path(
+                    os.environ.get("PI_CODING_AGENT_DIR") or self.home / ".pi/agent"
+                )
+                / "skills",
             }
             default = (
                 Path(os.environ.get("XDG_STATE_HOME") or self.home / ".local/state")
@@ -66,6 +101,33 @@ class Environment:
             "codex": self.shared / name,
             "opencode": self.shared / name,
         }
+
+    def links(self, name):
+        """Native paths that should resolve to the shared placement after a sync."""
+        return {
+            h: self.native[h] / name
+            for h in LINKED
+            if self.native[h] != self.shared
+        }
+
+    def universal_dirs(self):
+        """Each universal agent's directory as the pinned adapter computes it."""
+        if self.scope == "project":
+            return {agent: self.shared for agent in UNIVERSAL_AGENTS}
+        values = {
+            "home": str(self.home),
+            "config": os.environ.get("XDG_CONFIG_HOME") or str(self.home / ".config"),
+            "codex": (os.environ.get("CODEX_HOME") or "").strip()
+            or str(self.home / ".codex"),
+        }
+        return {
+            agent: Path(template.format(**values)) if template else self.shared
+            for agent, template in UNIVERSAL_AGENTS.items()
+        }
+
+    def harness_present(self, harness):
+        # A harness counts as installed when its configuration directory exists.
+        return self.native[harness].parent.exists()
 
     def binding(self):
         return {
@@ -105,6 +167,21 @@ class Environment:
                     "another Manager operation holds this state lock"
                 ) from exc
             yield
+
+
+def compatible_binding(stored, current):
+    """Whether a receipt's binding still describes this installation.
+
+    Harnesses added in a later release (pi in 0.2.0) are absent from older
+    receipts; every harness the receipt does name must still match.
+    """
+    if not isinstance(stored, dict):
+        return False
+    stored, current = dict(stored), dict(current)
+    old_native, new_native = stored.pop("native", {}), current.pop("native", {})
+    return stored == current and all(
+        new_native.get(k) == v for k, v in old_native.items()
+    )
 
 
 def atomic_json(path, data):
