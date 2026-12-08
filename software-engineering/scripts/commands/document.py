@@ -546,6 +546,14 @@ def _query_v2(args: argparse.Namespace, selection: DocumentSelection) -> Command
     )
 
 
+def _working_directory() -> Path | None:
+    """The invocation directory that anchors adopted-tree nearness, if it still exists."""
+    try:
+        return Path.cwd()
+    except OSError:
+        return None
+
+
 def _synthetic_manifestless_policy(docs_root_rel: str, role: str) -> DocsCurrencyPolicy:
     """Task 0106: built-in defaults for one role, expressed against the selected docs root.
 
@@ -867,7 +875,11 @@ def handle(args: argparse.Namespace) -> CommandResult:
         if len(args.identifiers) != 1:
             raise ValueError("document new requires exactly one adopted role")
         allocation = allocate_document(
-            root, manifest.docs.currency, args.identifiers[0], title=args.title
+            root,
+            manifest.docs.currency,
+            args.identifiers[0],
+            title=args.title,
+            anchor=_working_directory(),
         )
         data = {
             "action": "new",
@@ -1414,6 +1426,7 @@ def _handle_v2(args: argparse.Namespace, selection: DocumentSelection) -> Comman
             args.identifiers[0],
             title=args.title,
             docs_root=scope.docs_root,
+            anchor=_working_directory(),
         )
         data = {
             "action": "new",

@@ -2,6 +2,10 @@
 
 This changelog records changes to the installable `software-engineering` Agent Skill artifact.
 
+## 0.13.3 — 2026-11-28
+
+- `document new` no longer writes into a farther adopted tree when an unadopted numbered tree for the same role sits nearer the working directory. Run from the ~/Skills root, `document new handoff` had allocated `software-engineering/dev/docs/handoffs/0040-*.md` although the portfolio's own handoffs live in `docs/handoffs/`; it now exits 2 and names both trees, and still allocates when run from inside the adopted tree's directory. Trees with no numbered records, or whose records the role already selects, do not block.
+
 ## 0.13.2 — 2026-11-21
 
 - `scripts/reviewers/ocr_usage.py` keeps a ledger of every OCR run from OCR's own session files (time, model, prompt/completion/cache tokens, comments), plus the Codex weekly usage reading when it is fresh; OCR itself does not report plan percentages. Step 7 also says confirmed out-of-scope OCR findings become task records.

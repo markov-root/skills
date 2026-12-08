@@ -9,6 +9,7 @@ import unicodedata
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import islice
 from pathlib import Path
 
 from ..policy.document_paths import DocumentContainment
@@ -63,12 +64,17 @@ def allocate_document(
     now: datetime | None = None,
     random_hex: str | None = None,
     docs_root: Path | None = None,
+    anchor: Path | None = None,
 ) -> DocumentAllocation:
     """Create one record after reserving its number in this shared directory.
 
     Reservations coordinate processes in one filesystem checkout. Separate branch
     worktrees allocate independently and still need duplicate-ID review at merge.
     An interrupted process can leave a reservation; later allocators skip that ID.
+
+    ``anchor`` is the caller's working directory. When given, allocation refuses
+    if an unadopted numbered tree for the same role sits at least as near to the
+    anchor as the adopted one, instead of silently writing into the farther tree.
     """
     root = root.resolve()
     containment = _project_containment(root, docs_root)
@@ -78,7 +84,9 @@ def allocate_document(
             f"role {role!r} adopts no index; document new requires an adopted role "
             "index as its allocation anchor"
         )
-    _allocation_directory(root, declaration, containment=containment)
+    directory = _allocation_directory(root, declaration, containment=containment)
+    if anchor is not None:
+        _refuse_nearer_unadopted_trees(root, declaration, directory, anchor)
     moment = (now or datetime.now(UTC)).astimezone(UTC)
     selected_title = (title or f"New {_ROLE_LABELS[role]}").strip()
     if not selected_title:
@@ -248,6 +256,67 @@ def _allocation_directory(
     if not resolved.is_dir():
         raise ValueError(f"role {declaration.name!r} allocation directory does not exist")
     return resolved
+
+
+def _refuse_nearer_unadopted_trees(
+    root: Path,
+    declaration: DocumentRolePolicy,
+    directory: Path,
+    anchor: Path,
+) -> None:
+    """Refuse when the adopted tree is not the nearest same-shaped tree to ``anchor``.
+
+    Walks from the anchor (or the root, when the anchor lies outside the project)
+    up to the deepest ancestor that also contains the adopted directory. At each
+    level it probes the trailing components of the adopted directory's path, so a
+    role adopted at ``a/dev/docs/handoffs`` is compared with ``docs/handoffs`` and
+    ``handoffs`` beside the anchor. A probe counts only if it holds numbered
+    records that the role's include patterns do not select.
+    """
+    if declaration.id_prefix_digits == 0:
+        return
+    root = root.resolve()
+    directory = directory.resolve()
+    try:
+        level = anchor.resolve()
+    except OSError:
+        level = root
+    if not level.is_relative_to(root):
+        level = root
+    owner = level
+    while not directory.is_relative_to(owner):
+        owner = owner.parent
+    parts = directory.relative_to(root).parts
+    tails = [Path(*parts[-count:]) for count in range(1, len(parts) + 1)]
+    numbered = re.compile(rf"^[0-9]{{{declaration.id_prefix_digits}}}-.+\.md$")
+    competing: list[str] = []
+    while True:
+        for tail in tails:
+            candidate = level / tail
+            relative = candidate.relative_to(root).as_posix()
+            if candidate == directory or relative in competing or not candidate.is_dir():
+                continue
+            records = [
+                f"{relative}/{entry.name}"
+                for entry in islice(candidate.iterdir(), MAX_ROLE_DOCUMENTS)
+                if numbered.match(entry.name) and entry.is_file()
+            ]
+            if records and not any(matches_any(item, declaration.include) for item in records):
+                competing.append(relative)
+        if level == owner:
+            break
+        level = level.parent
+    if competing:
+        adopted = directory.relative_to(root).as_posix()
+        raise ValueError(
+            f"role {declaration.name!r} is adopted at {adopted}/, but unadopted numbered "
+            f"{declaration.name} tree(s) lie at least as near the working directory: "
+            + ", ".join(f"{item}/" for item in competing)
+            + ". Refusing to guess. To allocate in the adopted tree, re-run from inside "
+            f"{adopted}/; to allocate in another tree, adopt it for role "
+            f"{declaration.name!r} in engineering.yaml (or as a manifest-v2 project selected "
+            "with --project)."
+        )
 
 
 def _next_number(
