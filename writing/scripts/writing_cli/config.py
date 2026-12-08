@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from .contract import USAGE, CliError
 
 DEFAULTS: dict = {
-    "language": "en-US",
+    "language": "auto",  # auto: detect en-US/en-GB from the text (variant.py)
     "private": False,
     "allow_remote": True,
     "max_cost_usd": 1.0,
@@ -68,7 +68,7 @@ DEFAULTS: dict = {
     "comments": "hide",  # hide | check: reviewer comments and tracked deletions
 }
 
-LANGUAGES = ("en-US", "en-GB")
+LANGUAGES = ("auto", "en-US", "en-GB")
 
 
 def _merge(base: dict, over: dict) -> dict:
@@ -145,6 +145,11 @@ class Config:
                 return default
             cur = cur[k]
         return cur
+
+    def with_language(self, language: str) -> "Config":
+        """Pin the resolved language without mutating the shared DEFAULTS dict."""
+        self.values = {**self.values, "language": language}
+        return self
 
     def explain(self) -> dict:
         return {

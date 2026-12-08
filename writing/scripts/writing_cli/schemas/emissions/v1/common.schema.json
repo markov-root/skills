@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.writing.invalid/emissions/v1/common.schema.json",
+  "title": "Writing emissions shared types",
+  "$defs": {
+    "id": {"type": "string", "minLength": 1},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "version": {"type": "string", "pattern": "^1\\.[0-9]+\\.[0-9]+$"},
+    "scope": {"enum": ["document", "section", "paragraph", "sentence", "span"]},
+    "state": {
+      "enum": ["ran", "partial", "skipped", "unavailable", "failed", "refused", "parked", "not_run"]
+    },
+    "span": {
+      "type": "object",
+      "properties": {
+        "chars": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {"type": "integer", "minimum": 0}
+        },
+        "bytes": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {"type": "integer", "minimum": 0}
+        },
+        "start_line": {"type": "integer", "minimum": 1},
+        "start_column": {"type": "integer", "minimum": 1},
+        "end_line": {"type": "integer", "minimum": 1},
+        "end_column": {"type": "integer", "minimum": 1}
+      },
+      "required": ["chars", "bytes"]
+    },
+    "spans": {
+      "type": "object",
+      "properties": {
+        "original": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/span"}},
+        "display": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/span"}},
+        "prose": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/span"}}
+      },
+      "required": [],
+      "minProperties": 1
+    },
+    "effect": {
+      "type": "object",
+      "properties": {
+        "class": {"type": "string"},
+        "reads": {"type": "array", "items": {"type": "string"}},
+        "writes": {"type": "array", "items": {"type": "string"}},
+        "network": {"type": "boolean"},
+        "spend": {"type": "boolean"},
+        "text_leaves_machine": {"type": "boolean"},
+        "writes_user_files": {"type": "boolean"}
+      },
+      "required": ["class", "reads", "writes", "network", "spend", "text_leaves_machine", "writes_user_files"]
+    },
+    "diagnostic": {
+      "type": "object",
+      "properties": {
+        "code": {"type": "string"},
+        "severity": {"type": "string"},
+        "message": {"type": "string"},
+        "candidates": {"type": "array", "items": {"type": "string"}}
+      },
+      "required": ["code", "severity", "message"]
+    },
+    "next": {
+      "type": "object",
+      "properties": {
+        "argv": {"type": "array", "items": {"type": "string"}},
+        "why": {"type": "string"},
+        "effect": {"type": "string"}
+      },
+      "required": ["argv", "why", "effect"]
+    },
+    "measurement": {
+      "type": "object",
+      "properties": {
+        "metric": {"$ref": "common.schema.json#/$defs/id"},
+        "value": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+        "unit": {"type": "string"}
+      },
+      "required": ["metric", "value", "unit"]
+    },
+    "coverage": {
+      "type": "object",
+      "properties": {
+        "checked": {"type": "integer", "minimum": 0},
+        "eligible": {"type": "integer", "minimum": 0},
+        "unit": {"type": "string"}
+      },
+      "required": ["checked", "eligible", "unit"]
+    },
+    "status_block": {
+      "type": "object",
+      "properties": {
+        "state": {"$ref": "common.schema.json#/$defs/state"},
+        "reason": {"type": "string"},
+        "coverage": {"$ref": "common.schema.json#/$defs/coverage"}
+      },
+      "required": ["state"]
+    },
+    "unit_id": {"type": "string", "pattern": "^(sec|p|s)_[0-9a-f]{12}$"},
+    "unit_digest": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+    "emission_record": {
+      "enum": [
+        "header",
+        "document",
+        "section",
+        "paragraph",
+        "sentence",
+        "catalogue",
+        "signal",
+        "finding",
+        "aggregate",
+        "observation",
+        "provenance",
+        "footer"
+      ]
+    },
+    "omitted_signals": {
+      "type": "object",
+      "propertyNames": {"enum": ["supports", "rejects", "abstains", "unavailable"]},
+      "additionalProperties": {"type": "integer", "minimum": 1}
+    },
+    "selection": {
+      "type": "object",
+      "properties": {
+        "keys": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/id"}, "uniqueItems": true},
+        "unit": {"anyOf": [{"enum": ["section", "paragraph", "sentence"]}, {"type": "null"}]},
+        "reportable_only": {"type": "boolean"},
+        "all_signals": {"type": "boolean"},
+        "signals_omitted_by_verdict": {"$ref": "common.schema.json#/$defs/omitted_signals"},
+        "section": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "record_type": {"anyOf": [{"$ref": "common.schema.json#/$defs/emission_record"}, {"type": "null"}]}
+      },
+      "required": ["keys", "unit", "reportable_only", "section", "record_type"]
+    }
+  }
+}

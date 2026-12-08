@@ -1,0 +1,730 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.writing.invalid/emissions/v1/emissions.schema.json",
+  "title": "Writing emissions v1 data extension",
+  "$defs": {
+    "signal": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "common.schema.json#/$defs/id"},
+        "key": {"$ref": "common.schema.json#/$defs/id"},
+        "document_id": {"$ref": "common.schema.json#/$defs/id"},
+        "unit_id": {"$ref": "common.schema.json#/$defs/id"},
+        "technique": {"$ref": "common.schema.json#/$defs/id"},
+        "producer_id": {"$ref": "common.schema.json#/$defs/id"},
+        "run_id": {"$ref": "common.schema.json#/$defs/id"},
+        "independence_group": {"$ref": "common.schema.json#/$defs/id"},
+        "verdict": {"enum": ["supports", "rejects", "abstains", "unavailable"]},
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "quote": {"type": "string"},
+              "document_id": {"$ref": "common.schema.json#/$defs/id"},
+              "source_id": {"$ref": "common.schema.json#/$defs/id"},
+              "locator": {"type": "string"},
+              "spans": {"$ref": "common.schema.json#/$defs/spans"},
+              "measurement": {"$ref": "common.schema.json#/$defs/measurement"}
+            },
+            "required": [],
+            "anyOf": [
+              {"required": ["document_id", "spans"]},
+              {"required": ["source_id", "locator"]},
+              {"required": ["measurement"]}
+            ]
+          }
+        },
+        "proposition_id": {"$ref": "common.schema.json#/$defs/id"},
+        "measurements": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/measurement"}},
+        "reason": {"type": "string"}
+      },
+      "required": [
+        "id",
+        "key",
+        "document_id",
+        "unit_id",
+        "technique",
+        "producer_id",
+        "run_id",
+        "independence_group",
+        "verdict",
+        "evidence"
+      ],
+      "allOf": [
+        {
+          "if": {"properties": {"verdict": {"const": "supports"}}},
+          "then": {"properties": {"evidence": {"minItems": 1}}}
+        }
+      ]
+    },
+    "aggregate": {
+      "type": "object",
+      "properties": {
+        "document_id": {"$ref": "common.schema.json#/$defs/id"},
+        "unit_id": {"$ref": "common.schema.json#/$defs/id"},
+        "unit_kind": {"$ref": "common.schema.json#/$defs/scope"},
+        "key": {"$ref": "common.schema.json#/$defs/id"},
+        "rollup": {"enum": ["direct", "inclusive"]},
+        "state": {"$ref": "common.schema.json#/$defs/state"},
+        "distinct_affected": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "occurrences": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "numerator": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "numerator_unit": {"type": "string"},
+        "denominator": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "denominator_unit": {"type": "string"},
+        "rate": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "value": {"type": "number"},
+                "scale": {"type": "integer", "minimum": 1},
+                "unit": {"type": "string"},
+                "interval": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "method": {"type": "string"},
+                        "level": {"type": "number", "minimum": 0, "maximum": 1},
+                        "lower": {"type": "number"},
+                        "upper": {"type": "number"},
+                        "assumptions": {"type": "string"}
+                      },
+                      "required": ["method", "level", "lower", "upper", "assumptions"]
+                    },
+                    {"type": "null"}
+                  ]
+                }
+              },
+              "required": ["value", "scale", "unit", "interval"]
+            },
+            {"type": "null"}
+          ]
+        },
+        "reference": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "id": {"$ref": "common.schema.json#/$defs/id"},
+                "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                "documents": {"type": "integer", "minimum": 0},
+                "ratio": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+                "percentile": {"anyOf": [{"type": "number", "minimum": 0, "maximum": 1}, {"type": "null"}]}
+              },
+              "required": ["id", "sha256", "documents", "ratio", "percentile"]
+            },
+            {"type": "null"}
+          ]
+        }
+      },
+      "required": [
+        "document_id",
+        "unit_id",
+        "unit_kind",
+        "key",
+        "rollup",
+        "state",
+        "distinct_affected",
+        "occurrences",
+        "numerator",
+        "numerator_unit",
+        "denominator",
+        "denominator_unit",
+        "rate",
+        "reference"
+      ]
+    },
+    "pangram": {
+      "allOf": [
+        {"$ref": "common.schema.json#/$defs/status_block"},
+        {
+          "type": "object",
+          "properties": {
+            "windows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {"$ref": "common.schema.json#/$defs/id"},
+                  "document_id": {"$ref": "common.schema.json#/$defs/id"},
+                  "provider_span": {"$ref": "common.schema.json#/$defs/span"},
+                  "label": {"type": "string"},
+                  "score_kind": {"type": "string"},
+                  "score": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+                  "source_spans": {"anyOf": [{"$ref": "common.schema.json#/$defs/spans"}, {"type": "null"}]},
+                  "overlaps": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "sentence_id": {"$ref": "common.schema.json#/$defs/id"},
+                        "spans": {"$ref": "common.schema.json#/$defs/spans"},
+                        "covered_words": {"type": "integer", "minimum": 0},
+                        "owned_words": {"type": "integer", "minimum": 0}
+                      },
+                      "required": ["sentence_id", "spans", "covered_words", "owned_words"]
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "document_id",
+                  "provider_span",
+                  "label",
+                  "score_kind",
+                  "score",
+                  "source_spans",
+                  "overlaps"
+                ]
+              }
+            },
+            "runs": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "document_id": {"$ref": "common.schema.json#/$defs/id"},
+                  "producer_id": {"$ref": "common.schema.json#/$defs/id"},
+                  "request_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                  "echo_sha256": {"anyOf": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}, {"type": "null"}]},
+                  "prepared_view": {"type": "string"},
+                  "alignment": {"$ref": "common.schema.json#/$defs/state"},
+                  "authorship_provenance": {"type": "string"},
+                  "record_id": {"anyOf": [{"$ref": "common.schema.json#/$defs/id"}, {"type": "null"}]},
+                  "billed_words": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}
+                },
+                "required": [
+                  "document_id",
+                  "producer_id",
+                  "request_sha256",
+                  "echo_sha256",
+                  "prepared_view",
+                  "alignment",
+                  "authorship_provenance",
+                  "record_id",
+                  "billed_words"
+                ]
+              }
+            }
+          },
+          "required": [],
+          "allOf": [
+            {
+              "if": {"properties": {"state": {"enum": ["ran", "partial"]}}},
+              "then": {"required": ["windows", "runs"]}
+            }
+          ]
+        }
+      ]
+    },
+    "citations": {
+      "allOf": [
+        {"$ref": "common.schema.json#/$defs/status_block"},
+        {
+          "type": "object",
+          "properties": {
+            "style": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "style_source": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "instances": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {"$ref": "common.schema.json#/$defs/id"},
+                  "document_id": {"$ref": "common.schema.json#/$defs/id"},
+                  "unit_id": {"$ref": "common.schema.json#/$defs/id"},
+                  "spans": {"$ref": "common.schema.json#/$defs/spans"},
+                  "syntax": {"type": "string"},
+                  "placement": {"type": "string"},
+                  "style": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                  "events": {
+                    "type": "array",
+                    "items": {"$ref": "common.schema.json#/$defs/id"},
+                    "uniqueItems": true
+                  },
+                  "source_ids": {
+                    "type": "array",
+                    "items": {"$ref": "common.schema.json#/$defs/id"},
+                    "uniqueItems": true
+                  }
+                },
+                "required": [
+                  "id",
+                  "document_id",
+                  "unit_id",
+                  "spans",
+                  "syntax",
+                  "placement",
+                  "style",
+                  "events",
+                  "source_ids"
+                ]
+              }
+            },
+            "claims": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {"$ref": "common.schema.json#/$defs/id"},
+                  "document_id": {"$ref": "common.schema.json#/$defs/id"},
+                  "unit_id": {"$ref": "common.schema.json#/$defs/id"},
+                  "claim": {"type": "string"},
+                  "priority": {"enum": ["high", "medium", "low"]},
+                  "paragraph_coverage": {"enum": ["direct", "elsewhere", "partial", "none", "unknown"]},
+                  "candidate_instance_ids": {
+                    "type": "array",
+                    "items": {"$ref": "common.schema.json#/$defs/id"},
+                    "uniqueItems": true
+                  },
+                  "finding_ids": {
+                    "type": "array",
+                    "items": {"$ref": "common.schema.json#/$defs/id"},
+                    "uniqueItems": true
+                  }
+                },
+                "required": [
+                  "id",
+                  "document_id",
+                  "unit_id",
+                  "claim",
+                  "priority",
+                  "paragraph_coverage",
+                  "candidate_instance_ids",
+                  "finding_ids"
+                ]
+              }
+            },
+            "sources": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {"$ref": "common.schema.json#/$defs/id"},
+                  "title": {"type": "string"},
+                  "uri": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                  "version": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                  "admission": {"enum": ["admitted", "unreviewed", "unknown"]}
+                },
+                "required": ["id", "title", "uri", "version", "admission"]
+              }
+            },
+            "verdicts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "claim_id": {"$ref": "common.schema.json#/$defs/id"},
+                  "source_id": {"$ref": "common.schema.json#/$defs/id"},
+                  "locator": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                  "quote": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                  "verdict": {
+                    "enum": ["supported", "partial", "conflict", "not_held", "unverified", "unsupported"]
+                  },
+                  "note": {"type": "string"},
+                  "finding_ids": {
+                    "type": "array",
+                    "items": {"$ref": "common.schema.json#/$defs/id"},
+                    "uniqueItems": true
+                  }
+                },
+                "required": ["claim_id", "source_id", "locator", "quote", "verdict", "note", "finding_ids"]
+              }
+            }
+          },
+          "required": [],
+          "allOf": [
+            {
+              "if": {"properties": {"state": {"enum": ["ran", "partial"]}}},
+              "then": {
+                "required": ["style", "style_source", "instances", "claims", "sources", "verdicts"]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "language": {
+      "allOf": [
+        {"$ref": "common.schema.json#/$defs/status_block"},
+        {
+          "type": "object",
+          "properties": {
+            "finding_ids": {
+              "type": "array",
+              "items": {"$ref": "common.schema.json#/$defs/id"},
+              "uniqueItems": true
+            },
+            "resolution": {"type": "object"},
+            "origin_run_ids": {
+              "type": "array",
+              "items": {"$ref": "common.schema.json#/$defs/id"},
+              "uniqueItems": true
+            }
+          },
+          "required": [],
+          "allOf": [
+            {
+              "if": {"properties": {"state": {"enum": ["ran", "partial"]}}},
+              "then": {"required": ["finding_ids", "resolution", "origin_run_ids"]}
+            }
+          ]
+        }
+      ]
+    },
+    "reading_map": {
+      "allOf": [
+        {"$ref": "common.schema.json#/$defs/status_block"},
+        {
+          "type": "object",
+          "properties": {
+            "words_per_minute": {"type": "integer", "minimum": 1},
+            "tokenizer": {"type": "string"},
+            "units": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "document_id": {"$ref": "common.schema.json#/$defs/id"},
+                  "unit_id": {"$ref": "common.schema.json#/$defs/id"},
+                  "unit_kind": {"$ref": "common.schema.json#/$defs/scope"},
+                  "state": {"$ref": "common.schema.json#/$defs/state"},
+                  "measurements": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/measurement"}}
+                },
+                "required": ["document_id", "unit_id", "unit_kind", "state", "measurements"]
+              }
+            },
+            "axes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {"$ref": "common.schema.json#/$defs/id"},
+                  "name": {"enum": ["effort", "abstractness", "interest"]},
+                  "unit": {"$ref": "common.schema.json#/$defs/scope"},
+                  "state": {"$ref": "common.schema.json#/$defs/state"},
+                  "validation": {"enum": ["unvalidated", "validated"]},
+                  "labels": {"type": "array", "items": {"type": "string"}},
+                  "cutoffs": {"type": "array", "items": {"type": "number"}},
+                  "reference_id": {"anyOf": [{"$ref": "common.schema.json#/$defs/id"}, {"type": "null"}]},
+                  "formula": {"type": "string"}
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "unit",
+                  "state",
+                  "validation",
+                  "labels",
+                  "cutoffs",
+                  "reference_id",
+                  "formula"
+                ]
+              }
+            },
+            "levels": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "document_id": {"$ref": "common.schema.json#/$defs/id"},
+                  "unit_id": {"$ref": "common.schema.json#/$defs/id"},
+                  "axis_id": {"$ref": "common.schema.json#/$defs/id"},
+                  "state": {"$ref": "common.schema.json#/$defs/state"},
+                  "value": {"anyOf": [{"type": "integer", "minimum": 1, "maximum": 5}, {"type": "null"}]},
+                  "coverage": {"anyOf": [{"$ref": "common.schema.json#/$defs/coverage"}, {"type": "null"}]},
+                  "evidence_ids": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/id"}}
+                },
+                "required": [
+                  "document_id",
+                  "unit_id",
+                  "axis_id",
+                  "state",
+                  "value",
+                  "coverage",
+                  "evidence_ids"
+                ]
+              }
+            },
+            "bands": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "document_id": {"$ref": "common.schema.json#/$defs/id"},
+                  "section_id": {"$ref": "common.schema.json#/$defs/id"},
+                  "axis_id": {"$ref": "common.schema.json#/$defs/id"},
+                  "rule_id": {"$ref": "common.schema.json#/$defs/id"},
+                  "paragraph_ids": {
+                    "type": "array",
+                    "items": {"$ref": "common.schema.json#/$defs/id"},
+                    "minItems": 1
+                  },
+                  "spans": {"$ref": "common.schema.json#/$defs/spans"},
+                  "coverage": {"$ref": "common.schema.json#/$defs/coverage"},
+                  "evidence_ids": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/id"}}
+                },
+                "required": [
+                  "document_id",
+                  "section_id",
+                  "axis_id",
+                  "rule_id",
+                  "paragraph_ids",
+                  "spans",
+                  "coverage",
+                  "evidence_ids"
+                ]
+              }
+            }
+          },
+          "required": [],
+          "allOf": [
+            {
+              "if": {"properties": {"state": {"enum": ["ran", "partial"]}}},
+              "then": {"required": ["words_per_minute", "tokenizer", "units", "axes", "levels", "bands"]}
+            }
+          ]
+        }
+      ]
+    },
+    "engagement": {
+      "allOf": [
+        {"$ref": "common.schema.json#/$defs/status_block"},
+        {
+          "type": "object",
+          "properties": {
+            "profile": {
+              "type": "object",
+              "properties": {
+                "id": {"$ref": "common.schema.json#/$defs/id"},
+                "version": {"type": "string"},
+                "audience_validation": {"enum": ["unvalidated", "validated"]},
+                "eligibility": {"type": "string"},
+                "formula": {"type": "string"}
+              },
+              "required": ["id", "version", "audience_validation", "eligibility", "formula"]
+            },
+            "ranked_count": {"type": "integer", "minimum": 0},
+            "features": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "key": {"$ref": "common.schema.json#/$defs/id"},
+                  "definition": {"type": "string"},
+                  "unit": {"type": "string"},
+                  "state": {"$ref": "common.schema.json#/$defs/state"},
+                  "reason": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+                },
+                "required": ["key", "definition", "unit", "state", "reason"]
+              }
+            },
+            "paragraphs": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "document_id": {"$ref": "common.schema.json#/$defs/id"},
+                  "paragraph_id": {"$ref": "common.schema.json#/$defs/id"},
+                  "state": {"$ref": "common.schema.json#/$defs/state"},
+                  "measurements": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/measurement"}},
+                  "coverage": {"anyOf": [{"$ref": "common.schema.json#/$defs/coverage"}, {"type": "null"}]},
+                  "index": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+                  "rank": {"anyOf": [{"type": "integer", "minimum": 1}, {"type": "null"}]}
+                },
+                "required": [
+                  "document_id",
+                  "paragraph_id",
+                  "state",
+                  "measurements",
+                  "coverage",
+                  "index",
+                  "rank"
+                ]
+              }
+            }
+          },
+          "required": [],
+          "allOf": [
+            {
+              "if": {"properties": {"state": {"enum": ["ran", "partial"]}}},
+              "then": {"required": ["profile", "ranked_count", "features", "paragraphs"]}
+            }
+          ]
+        }
+      ]
+    },
+    "catalogue_entry": {
+      "type": "object",
+      "properties": {
+        "key": {"$ref": "common.schema.json#/$defs/id"},
+        "group": {"type": "string"},
+        "unit": {"$ref": "common.schema.json#/$defs/scope"},
+        "label": {"type": "string"},
+        "definition": {"type": "string"},
+        "why": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "before": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "after": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "evidence_class": {"enum": ["strong", "moderate", "weak", "folk", "unvalidated"]},
+        "evidence_refs": {"type": "array", "items": {"type": "string"}},
+        "scored": {"type": "boolean"},
+        "listed": {"type": "boolean"},
+        "default": {"type": "boolean"},
+        "gate_policy_id": {"anyOf": [{"$ref": "common.schema.json#/$defs/id"}, {"type": "null"}]},
+        "threshold": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "expression": {"type": "string"},
+                "display": {"type": "string"},
+                "tests": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "metric": {"$ref": "common.schema.json#/$defs/id"},
+                      "operator": {"enum": ["lt", "lte", "eq", "gte", "gt"]},
+                      "value": {"type": "number"},
+                      "unit": {"type": "string"}
+                    },
+                    "required": ["metric", "operator", "value", "unit"]
+                  }
+                }
+              },
+              "required": ["expression", "display"]
+            },
+            {"type": "null"}
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "group",
+        "unit",
+        "label",
+        "definition",
+        "why",
+        "before",
+        "after",
+        "evidence_class",
+        "evidence_refs",
+        "scored",
+        "listed",
+        "default",
+        "gate_policy_id",
+        "threshold"
+      ]
+    },
+    "provenance": {
+      "type": "object",
+      "properties": {
+        "writing_version": {"type": "string"},
+        "run_id": {"$ref": "common.schema.json#/$defs/id"},
+        "configuration_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "policy_id": {"$ref": "common.schema.json#/$defs/id"},
+        "policy_version": {"type": "string"},
+        "created_at": {"type": "string", "format": "date-time"},
+        "input_hashes": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        },
+        "producers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {"$ref": "common.schema.json#/$defs/id"},
+              "engine": {"type": "string"},
+              "version": {"type": "string"},
+              "route": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+              "requested_model": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+              "served_model": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+              "vendor": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+              "prompt_sha256": {"anyOf": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}, {"type": "null"}]},
+              "schema_sha256": {"anyOf": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}, {"type": "null"}]},
+              "run_ids": {
+                "type": "array",
+                "items": {"$ref": "common.schema.json#/$defs/id"},
+                "uniqueItems": true
+              },
+              "cost_usd": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+              "coverage": {"anyOf": [{"$ref": "common.schema.json#/$defs/coverage"}, {"type": "null"}]},
+              "fetched_version": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+            },
+            "required": ["id", "engine", "version", "run_ids", "cost_usd"]
+          }
+        },
+        "total_cost_usd": {"anyOf": [{"type": "number"}, {"type": "null"}]}
+      },
+      "required": [
+        "writing_version",
+        "run_id",
+        "configuration_sha256",
+        "policy_id",
+        "policy_version",
+        "created_at",
+        "input_hashes",
+        "producers",
+        "total_cost_usd"
+      ]
+    },
+    "paragraph_order_row": {
+      "type": "object",
+      "properties": {
+        "document_id": {"$ref": "common.schema.json#/$defs/id"},
+        "paragraph_id": {"$ref": "common.schema.json#/$defs/unit_id"},
+        "tier_counts": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+        "finding_ids": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/id"}, "uniqueItems": true},
+        "rank": {"type": "integer", "minimum": 1}
+      },
+      "required": ["document_id", "paragraph_id", "tier_counts", "finding_ids", "rank"]
+    }
+  },
+  "type": "object",
+  "properties": {
+    "schema_version": {"type": "string", "pattern": "^1\\.[0-9]+\\.[0-9]+$"},
+    "completeness": {"enum": ["complete", "partial"]},
+    "catalogue": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": {"$ref": "emissions.schema.json#/$defs/catalogue_entry"}
+    },
+    "documents": {"type": "array", "items": {"$ref": "document-map.schema.json"}, "minItems": 1},
+    "signals": {"type": "array", "items": {"$ref": "emissions.schema.json#/$defs/signal"}},
+    "aggregates": {"type": "array", "items": {"$ref": "emissions.schema.json#/$defs/aggregate"}},
+    "observations": {
+      "type": "object",
+      "properties": {
+        "pangram": {"$ref": "emissions.schema.json#/$defs/pangram"},
+        "citations": {"$ref": "emissions.schema.json#/$defs/citations"},
+        "language": {"$ref": "emissions.schema.json#/$defs/language"},
+        "reading_map": {"$ref": "emissions.schema.json#/$defs/reading_map"},
+        "engagement": {"$ref": "emissions.schema.json#/$defs/engagement"}
+      },
+      "required": ["pangram", "citations", "language", "reading_map", "engagement"]
+    },
+    "provenance": {"$ref": "emissions.schema.json#/$defs/provenance"},
+    "paragraph_order": {"type": "array", "items": {"$ref": "emissions.schema.json#/$defs/paragraph_order_row"}},
+    "profile": {"$ref": "common.schema.json#/$defs/id"},
+    "selection": {"$ref": "common.schema.json#/$defs/selection"}
+  },
+  "required": [
+    "schema_version",
+    "completeness",
+    "catalogue",
+    "documents",
+    "signals",
+    "aggregates",
+    "observations",
+    "provenance",
+    "paragraph_order",
+    "profile"
+  ]
+}

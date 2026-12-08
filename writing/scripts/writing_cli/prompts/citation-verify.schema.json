@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "properties": {
+    "verdicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "source_id": {"type": "string"},
+          "verdict": {"enum": ["supported", "partial", "conflict", "unsupported", "unverified"]},
+          "quote": {"type": "string"},
+          "qualification": {"type": "string"}
+        },
+        "required": ["source_id", "verdict", "quote", "qualification"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["verdicts"],
+  "additionalProperties": false
+}

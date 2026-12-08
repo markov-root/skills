@@ -34,6 +34,8 @@ class AI(Engine):
     def availability(self, ctx) -> Availability:
         if not os.path.isfile(_SCRIPT):
             return Availability(False, reason="pangram.py missing")
+        if "document_maps" in ctx:
+            return Availability(True, version="cache-v1")
         key = os.environ.get("PANGRAM_API_KEY") or os.path.isfile(
             os.path.expanduser("~/.config/pangram/key.env")
         )
@@ -45,9 +47,12 @@ class AI(Engine):
         return Availability(True, version="pangram")
 
     def run(self, docs, ctx, out) -> None:
+        if "document_maps" in ctx:
+            self._capture_cache(docs, ctx, out)
+            return
         for d in docs:
             src, tmp = d.abspath, None
-            if not src or d.sel_start or d.sel_end != len(d.text):
+            if not src or d.sel_start or d.sel_end != len(d.text) or d.tm.data_images:
                 with tempfile.NamedTemporaryFile(
                     "w", suffix="." + d.fmt, delete=False, encoding="utf-8"
                 ) as fh:
@@ -55,7 +60,7 @@ class AI(Engine):
                     fh.write(
                         "".join(
                             c if c == "\n" or d.sel_start <= i < d.sel_end else " "
-                            for i, c in enumerate(d.text)
+                            for i, c in enumerate(d.tm.redact_data_images(0, len(d.text)))
                         )
                     )
                     tmp = src = fh.name
@@ -113,3 +118,62 @@ class AI(Engine):
                     )
                 )
             out.checked_chars += d.prose_chars()
+
+    def _capture_cache(self, docs, ctx, out) -> None:
+        import pangram
+
+        from ..pangram_projection import canonical_preparation, legacy_preparation, project_detection
+
+        reasons, runs, windows = [], [], []
+        all_eligible = 0
+        model = ctx["cfg"].get("checks", "ai", "model", default=pangram.DEFAULT_MODEL)
+        for doc in docs:
+            document = ctx["document_maps"][doc.path]
+            canonical = canonical_preparation(doc, document)
+            all_eligible += pangram.word_count(canonical.text)
+            preparation = canonical
+            try:
+                cached = pangram.read_cached_detection(pangram.corpus_dir(), preparation.text, model)
+                if cached is None:
+                    legacy = legacy_preparation(doc, pangram)
+                    if legacy and legacy.text != canonical.text:
+                        preparation = legacy
+                        cached = pangram.read_cached_detection(pangram.corpus_dir(), legacy.text, model)
+            except ValueError as exc:
+                reasons.append({"document_id": document.document_id, "reason": str(exc)})
+                continue
+            if cached is None:
+                reasons.append({
+                    "document_id": document.document_id,
+                    "reason": "no Pangram cache matches the selected preparation and model",
+                })
+                continue
+            response, record = cached
+            record = {"model_requested": model} | record
+            run, mapped, receipt = project_detection(doc, document, preparation, response, record)
+            runs.append(run)
+            windows.extend(mapped)
+            out.emissions.receipts.append(receipt)
+            if run["alignment"] == "ran":
+                out.checked_chars += doc.prose_chars()
+            else:
+                reasons.append({"document_id": document.document_id, "reason": run["reason"]})
+
+        state = "unavailable" if not runs else "partial" if reasons else "ran"
+        observation = {
+            "state": state,
+            "windows": windows,
+            "runs": runs,
+            "coverage": {
+                "checked": sum(run["covered_words"] for run in runs),
+                "eligible": all_eligible,
+                "unit": "words",
+            },
+        }
+        if reasons:
+            observation.update(
+                reason="one or more detector responses could not be fully mapped",
+                diagnostics=reasons,
+            )
+            out.status, out.reason = state, observation["reason"]
+        out.emissions.observations["pangram"] = observation

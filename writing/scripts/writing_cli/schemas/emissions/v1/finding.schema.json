@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.writing.invalid/emissions/v1/finding.schema.json",
+  "title": "Writing Finding with optional emissions metadata",
+  "type": "object",
+  "properties": {
+    "id": {"$ref": "common.schema.json#/$defs/id"},
+    "check": {"type": "string"},
+    "engine": {"type": "string"},
+    "rule": {"type": "string"},
+    "category": {"type": "string"},
+    "severity": {"enum": ["error", "warning", "info"]},
+    "path": {"type": "string"},
+    "offset": {"type": "integer", "minimum": 0},
+    "length": {"type": "integer", "minimum": 0},
+    "match": {"type": "string"},
+    "message": {"type": "string"},
+    "suggestions": {"type": "array", "items": {"type": "string"}},
+    "confidence": {"enum": ["rule", "model", "model-agreed", "agreed"]},
+    "line": {"type": "integer", "minimum": 0},
+    "column": {"type": "integer", "minimum": 0},
+    "end_line": {"type": "integer", "minimum": 0},
+    "end_column": {"type": "integer", "minimum": 0},
+    "locator": {"type": "string", "minLength": 1},
+    "legacy_locator": {"type": ["string", "null"]},
+    "context": {"type": "string"},
+    "fix": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "offset": {"type": "integer", "minimum": 0},
+            "length": {"type": "integer", "minimum": 0},
+            "replacement": {"type": "string"}
+          },
+          "required": ["offset", "length", "replacement"]
+        },
+        {"type": "null"}
+      ]
+    },
+    "engines": {"type": "array", "items": {"type": "string"}},
+    "occurrences": {"type": "integer", "minimum": 1},
+    "related": {"type": "array", "items": {"type": "string"}},
+    "extra": {"type": "object"},
+    "emission": {"$ref": "finding.schema.json#/$defs/emission_metadata"}
+  },
+  "required": [
+    "id",
+    "check",
+    "engine",
+    "rule",
+    "category",
+    "severity",
+    "path",
+    "offset",
+    "length",
+    "match",
+    "message",
+    "suggestions",
+    "confidence",
+    "line",
+    "column",
+    "end_line",
+    "end_column",
+    "context",
+    "fix",
+    "engines",
+    "occurrences"
+  ],
+  "$defs": {
+    "emission_metadata": {
+      "type": "object",
+      "properties": {
+        "key": {"$ref": "common.schema.json#/$defs/id"},
+        "document_id": {"$ref": "common.schema.json#/$defs/id"},
+        "unit_id": {"$ref": "common.schema.json#/$defs/id"},
+        "locator": {"type": "string", "minLength": 1},
+        "legacy_locator": {"type": ["string", "null"]},
+        "unit_kind": {"$ref": "common.schema.json#/$defs/scope"},
+        "spans": {"anyOf": [{"$ref": "common.schema.json#/$defs/spans"}, {"type": "null"}]},
+        "signal_ids": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/id"}, "uniqueItems": true},
+        "gate": {
+          "type": "object",
+          "properties": {
+            "policy_id": {"$ref": "common.schema.json#/$defs/id"},
+            "policy_version": {"type": "string"},
+            "required_independent": {"type": "integer", "minimum": 0},
+            "observed_independent": {"type": "integer", "minimum": 0},
+            "reason": {"type": "string"},
+            "disposition": {"enum": ["reportable", "candidate", "disputed", "withheld"]}
+          },
+          "required": [
+            "policy_id",
+            "policy_version",
+            "required_independent",
+            "observed_independent",
+            "reason",
+            "disposition"
+          ]
+        },
+        "measurements": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/measurement"}},
+        "threshold_text": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "citation_priority": {"anyOf": [{"enum": ["high", "medium", "low"]}, {"type": "null"}]}
+      },
+      "required": ["key", "document_id", "unit_id", "unit_kind", "spans", "signal_ids", "gate"]
+    }
+  }
+}

@@ -11,7 +11,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from . import config as cfgmod
-from . import engines, inputs, store
+from . import emissions, engines, inputs, store, variant
 from .contract import (
     CONTRACT_VERSION,
     ERROR,
@@ -34,7 +34,7 @@ from .contract import (
 )
 from .engines.base import execute
 from .findings import SEVERITY_RANK, group, merge_overlapping
-from .registry import Arg, Command, build_parser, extract_globals, parse
+from .registry import Arg, Command, extract_globals, parse
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SKILL_MD = os.path.join(os.path.dirname(os.path.dirname(_HERE)), "SKILL.md")
@@ -84,6 +84,12 @@ CHECK_ARGS = (
         choices=("md", "tex", "txt"),
     ),
     Arg(
+        "lang",
+        "spelling variant; overrides config `language` (default auto: detected from the text)",
+        flags=("--lang",),
+        choices=("auto", "en-US", "en-GB"),
+    ),
+    Arg(
         "local_only",
         "nothing leaves the machine: skip copyedit and ai",
         flags=("--local-only",),
@@ -112,7 +118,6 @@ CHECK_ARGS = (
         "max findings in the envelope (rest via `writing findings RUN`)",
         flags=("--limit",),
         int_type=True,
-        default=200,
     ),
     Arg(
         "group_by", "collapse repeats", flags=("--group-by",), choices=("rule", "word")
@@ -141,7 +146,38 @@ CHECK_ARGS = (
         flags=("--offline",),
         is_flag=True,
     ),
+    Arg("emit", "seal a versioned analytical capture", flags=("--emit",), is_flag=True),
+    Arg("include_text", "retain the private display snapshot", flags=("--include-text",), is_flag=True),
+    Arg("only_key", "select this analytical key (repeat for OR)", flags=("--only-key",), repeated=True),
+    Arg("document_key", "stable logical identity of a single input", flags=("--document-key",)),
+    Arg("reference_baseline", "attach a named local reference distribution", flags=("--reference-baseline",)),
+    Arg("changed_since", "reuse exact cached model evidence from a sealed run", flags=("--changed-since",)),
 )
+
+
+def resolve_language(cfg, docs, override: str | None) -> dict:
+    """Pin cfg's language for this run and say where it came from.
+
+    Explicit --lang or a configured en-US/en-GB wins; `auto` (the default)
+    detects the variant from the selected prose of all inputs.
+    """
+    want = override or cfg.get("language", default="auto")
+    text = "\n".join(  # prose only: code and markup (CSS `color`) must not vote
+        i["text"] for d in docs for i in d.tm.annotation(d.sel_start, d.sel_end) if "text" in i
+    )
+    found = variant.detect(text)
+    if want != "auto":
+        source = "--lang" if override else "config"
+        info = {"language": want, "source": source}
+        if found["detected"] and found["language"] != want:
+            info["text_looks_like"] = found["language"]
+    else:
+        source = "detected" if found["detected"] else "detected-fallback"
+        info = {"language": found["language"], "source": source,
+                "markers": {"en-GB": found["gb"], "en-US": found["us"]},
+                "examples": found["examples"]}
+    cfg.with_language(info["language"])
+    return info
 
 
 def split_targets(targets: list[str]) -> tuple[list[str], list[str]]:
@@ -161,9 +197,17 @@ def cmd_check(args, ctx) -> Result:
     if not checks:
         names = list(engines.DEFAULT_SET)
     elif "all" in checks:
-        names = list(engines.ALL)
+        names = list(engines.ALL if args.emit else engines.PROOFING)
     else:
         names = list(dict.fromkeys(checks))
+    if args.emit:
+        if args.limit is not None or args.group_by or args.baseline:
+            raise CliError(USAGE, "--emit requires the full population; drop --limit, --group-by and --baseline",
+                           "capture-population-filter")
+    elif set(names).intersection(engines.ANALYTICAL) or (
+        args.include_text or args.only_key or args.document_key is not None or args.reference_baseline or args.changed_since
+    ):
+        raise CliError(USAGE, "analytical checks and capture options require --emit", "emit-required")
     docs = inputs.resolve(
         paths, args.text, args.origin, args.section, args.input_format
     )
@@ -176,7 +220,15 @@ def cmd_check(args, ctx) -> Result:
     if args.include_comments or cfg.get("comments", default="hide") == "check":
         for d in docs:  # check reviewer comments and tracked deletions as prose
             d.tm = inputs._build(d.text, d.fmt, d.path, comments=False)
+    run_id = store.new_run_id()
+    ctx["run_id"] = run_id
+    if args.emit:
+        _prepare_capture(args, ctx, docs, names)
+    lang = resolve_language(cfg, docs, args.lang)  # over the prose the checks will see
     diags: list[Diagnostic] = []
+    if ctx.get("limited_links_scope"):
+        diags.append(Diagnostic("links-network-scope", "warning",
+                                "links: using local link checks because the capture excludes source regions"))
     for d in docs:
         why = d.tm.suspicious_mask(float(cfg.get("mask_warn_ratio", default=0.35)))
         if why:
@@ -192,10 +244,17 @@ def cmd_check(args, ctx) -> Result:
     from .engines.base import Outcome
 
     for name in names:
-        eng = engines.get(name)
-        if not eng.runs_locally and args.local_only:
+        if args.emit and name == "copyedit":
+            from .capture_copyedit import CaptureCopyedit
+            eng = CaptureCopyedit()
+        else:
+            eng = engines.get(name)
+        local = eng.runs_locally or (args.emit and name == "ai")
+        if args.emit and name in ("grammar", "spelling") and _remote_languagetool(cfg):
+            local = False
+        if not local and args.local_only:
             pre.append(Outcome(name, eng.engine, "skipped", reason="--local-only"))
-        elif not eng.runs_locally and remote_blocked:
+        elif not local and remote_blocked:
             why = "project is private" if cfg.get("private") else "allow_remote = false"
             pre.append(
                 Outcome(
@@ -234,6 +293,11 @@ def cmd_check(args, ctx) -> Result:
             outcomes.extend(pool.map(lambda e: execute(e, docs, ctx), to_run))
     order = {n: i for i, n in enumerate(names)}
     outcomes.sort(key=lambda o: order.get(o.check, 99))
+    if ctx.get("limited_links_scope"):
+        for outcome in outcomes:
+            if outcome.check == "links" and outcome.status == "ran":
+                outcome.status = "partial"
+                outcome.reason = "network link checking requires a full selection without hidden reviewer material"
     allf = [f for o in outcomes for f in o.findings]
     disabled = {
         n: cfg.get("checks", n, "disable_rules", default=[]) or [] for n in names
@@ -252,13 +316,11 @@ def cmd_check(args, ctx) -> Result:
     )
     if args.group_by:
         allf = group(allf, args.group_by)
-    run_id = store.new_run_id()
-    ctx["run_id"] = run_id
     request = {
         "checks": names,
         "explicit": sorted(explicit),
         "paths": paths,
-        "text": args.text,
+        "text": None if args.emit else args.text,
         "origin": args.origin,
         "section": args.section,
         "input_format": args.input_format,
@@ -268,6 +330,7 @@ def cmd_check(args, ctx) -> Result:
         "model": args.model,
         "runs": args.runs,
         "offline": args.offline,
+        "lang": args.lang,
         "cwd": os.getcwd(),
         "config": ctx["config"],
     }
@@ -275,6 +338,7 @@ def cmd_check(args, ctx) -> Result:
         "run_id": run_id,
         "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "version": version(),
+        "language": lang,
         "request": request,
         "inputs": [
             d.summary() | {"abspath": d.abspath, "sel": [d.sel_start, d.sel_end]}
@@ -283,7 +347,14 @@ def cmd_check(args, ctx) -> Result:
         "checks": [o.as_dict() for o in outcomes],
     }
     fdicts = [f.as_dict() for f in allf]
-    store.save(run_id, record, fdicts)
+    if args.emit:
+        _project_finding_contexts(fdicts, ctx["document_maps"])
+        request.update(emit=True, only_key=args.only_key, document_key=args.document_key,
+                       reference_baseline=args.reference_baseline, include_text=args.include_text,
+                       changed_since=args.changed_since)
+    else:
+        store.save(run_id, record, fdicts)
+    actionable = [f for f in allf if f.emission is None or f.emission["gate"]["disposition"] == "reportable"]
     statuses = [o.status for o in outcomes]
     by_sev: dict = {}
     by_check: dict = {}
@@ -302,9 +373,9 @@ def cmd_check(args, ctx) -> Result:
     ):
         code = PARTIAL
     else:
-        code = FOUND if allf else OK
+        code = FOUND if actionable else OK
     if args.fail_on and any(
-        SEVERITY_RANK.get(f.severity, 0) >= SEVERITY_RANK[args.fail_on] for f in allf
+        SEVERITY_RANK.get(f.severity, 0) >= SEVERITY_RANK[args.fail_on] for f in actionable
     ):
         code = ERROR
         diags.append(
@@ -337,8 +408,11 @@ def cmd_check(args, ctx) -> Result:
                     f"copyedit fell back from {fb['from']} to {fb['to']}: {fb['reason']}",
                 )
             )
-    limit = args.limit if args.limit and args.limit > 0 else len(fdicts)
-    shown = [f.as_dict() for f in allf[:limit]]
+    if args.emit:
+        limit = len(fdicts)
+    else:
+        limit = 200 if args.limit is None else args.limit if args.limit > 0 else len(fdicts)
+    shown = fdicts[:limit]
     nxt: list[NextHint] = []
     if len(allf) > limit:
         nxt.append(
@@ -383,8 +457,30 @@ def cmd_check(args, ctx) -> Result:
                     "S",
                 )
             )
+    if lang["source"] == "detected-fallback" and any(
+        f.check == "spelling" for f in allf
+    ):
+        diags.append(
+            Diagnostic(
+                "language-undetected",
+                "info",
+                f"spelling checked as {lang['language']} (too few US/UK markers to "
+                "detect a variant); pass --lang en-GB or set `language` if that is wrong",
+            )
+        )
+    if lang.get("text_looks_like"):
+        diags.append(
+            Diagnostic(
+                "language-mismatch",
+                "warning",
+                f"spelling checked as {lang['language']} ({lang['source']}) but the text "
+                f"reads as {lang['text_looks_like']}; variant spellings will show as errors",
+                (f"--lang {lang['text_looks_like']}",),
+            )
+        )
     data = {
         "run_id": run_id,
+        "language": lang,
         "inputs": [d.summary() for d in docs],
         "checks": [o.as_dict() for o in outcomes],
         "summary": {
@@ -400,24 +496,135 @@ def cmd_check(args, ctx) -> Result:
     }
     remote = any(
         not engines.get(o.check).runs_locally and o.status in ("ran", "partial")
+        and not (args.emit and o.check in {"ai", "copyedit"})
         for o in outcomes
     )
     spend = any(
-        engines.get(o.check).spend and o.status in ("ran", "partial") for o in outcomes
+        engines.get(o.check).spend and o.status in ("ran", "partial")
+        and not (args.emit and o.check in {"ai", "copyedit"})
+        for o in outcomes
     )
+    network = remote
+    if args.emit:
+        from .team_gateway import model_summary
+
+        calls = ctx["call_budget"].receipts
+        data["summary"]["model_calls"] = model_summary(
+            calls, {outcome.check: outcome.duration_ms for outcome in outcomes}
+        )
+        remote = remote or any(call["sent"] for call in calls)
+        remote = remote or (_remote_languagetool(cfg) and any(
+            row.check in ("grammar", "spelling") and row.status not in ("skipped", "refused")
+            for row in outcomes
+        ))
+        spend = spend or any(call["sent"] and call["route"] != "openai-codex" for call in calls)
+        network = remote or any(
+            receipt.get("effect", {}).get("network")
+            for row in outcomes for receipt in row.emissions.receipts
+        ) or any(
+            row.check == "links" and row.status in ("ran", "partial") and not ctx["links_offline"]
+            for row in outcomes
+        )
     eff = Effect(
-        "S" + ("N" if remote else "") + ("$" if spend else ""),
+        "S" + ("N" if network else "") + ("$" if spend else ""),
         reads=[d.path for d in docs],
         writes=[store.run_path(run_id)],
-        network=remote,
+        network=network,
         spend=spend,
         text_leaves_machine=remote,
     )
     res = Result(code, data, diags, nxt, eff)
     res.text = render_text(allf[:limit], outcomes, data)
-    res.stream = [json.dumps(f, ensure_ascii=False) for f in fdicts]
+    if args.emit:
+        data["emissions"] = emissions.compose(
+            ctx, outcomes, fdicts, lang, record["created"], record["version"], args.include_text,
+        )
+        data["findings"] = fdicts
+        ctx["capture"] = (record, args.include_text)
+    else:
+        res.stream = [json.dumps(f, ensure_ascii=False) for f in fdicts]
     return res
 
+
+
+
+def _project_finding_contexts(findings, maps):
+    for finding in findings:
+        mapping = maps[finding["path"]]
+        start = finding["offset"]
+        end = start + finding["length"]
+        display = mapping.views["display"]
+        projected = mapping.spans(start, end)["display"]
+        if not projected:
+            finding["context"] = ""
+            continue
+        a, b = projected[0]["chars"][0], projected[-1]["chars"][1]
+        finding["context"] = " ".join(
+            (display[max(0, a - 40):a] + "«" + display[a:b] + "»" + display[b:b + 40]).split()
+        )
+
+def _remote_languagetool(cfg):
+    from urllib.parse import urlparse
+
+    address = cfg.get("engines", "languagetool", "url", default="")
+    return bool(address and urlparse(address).hostname not in ("localhost", "127.0.0.1", "::1"))
+
+
+def _prepare_capture(args, ctx, docs, names):
+    from .baseline import load_reference
+    from .document_map import build_document_map
+    from .model_cache import model_bindings, policy_versions
+    from .team_gateway import CallBudget
+
+    if args.document_key is not None and (not args.document_key.strip() or len(docs) != 1):
+        raise CliError(USAGE, "--document-key needs a nonempty key and exactly one input", "document-key")
+    ctx["document_maps"] = {doc.path: build_document_map(doc, args.document_key) for doc in docs}
+    if (len(ctx["document_maps"]) != len(docs) or
+            len({item.document_id for item in ctx["document_maps"].values()}) != len(docs)):
+        raise CliError(USAGE, "a capture may include each logical input only once", "duplicate-document")
+    parallelism = ctx["cfg"].get("emissions", "model_parallelism", default=8)
+    prior_cache = {}
+    if args.changed_since:
+        source, prior_cache = store.load_capture(args.changed_since, with_model_cache=True)
+        args.changed_since = source["data"]["run_id"]
+    ctx["call_budget"] = CallBudget(int(parallelism), cache=prior_cache, bindings=model_bindings())
+    ctx["only_keys"] = set(args.only_key or ())
+    catalogues = {name: engines.catalogue(name) for name in names}
+    known_keys = {key for catalogue in catalogues.values() for key in catalogue}
+    if ctx["only_keys"] - known_keys:
+        unknown = ", ".join(sorted(ctx["only_keys"] - known_keys))
+        raise CliError(USAGE, f"unknown or unrequested --only-key: {unknown}", "unknown-key")
+    names[:] = [name for name in names if not ctx["only_keys"] or (
+        (catalogues[name].keys() & ctx["only_keys"])
+    )]
+    ctx["requested_catalogues"] = {
+        name: {key: row for key, row in catalogues[name].items()
+               if not ctx["only_keys"] or key in ctx["only_keys"]}
+        for name in names
+    }
+    ctx["cache_policy_versions"] = policy_versions(names)
+    cfg = ctx["cfg"]
+    private = (cfg.get("private") or not cfg.get("allow_remote", default=True)) and not args.allow_remote
+    args.offline = bool(args.offline or args.local_only or private)
+    ctx["links_offline"] = args.offline or cfg.get("checks", "links", "offline", default=False)
+    if "links" in names and not ctx["links_offline"] and any(
+        doc.sel_start != 0 or doc.sel_end != len(doc.text)
+        or (doc.tm.comments_hidden and doc.tm.comment_stats)
+        for doc in docs
+    ):
+        ctx["limited_links_scope"] = ctx["links_offline"] = args.offline = True
+    if _remote_languagetool(cfg):
+        for doc in docs:
+            doc.tm.redact_annotation = True
+    if args.reference_baseline:
+        path = store.baseline_path(args.reference_baseline)
+        try:
+            ctx["reference"] = load_reference(path)
+        except FileNotFoundError as exc:
+            raise CliError(USAGE, f"reference baseline {args.reference_baseline!r} does not exist",
+                           "no-reference-baseline") from exc
+        except ValueError as exc:
+            raise CliError(INTEGRITY, f"invalid reference baseline: {exc}", "reference-integrity") from exc
 
 def render_text(findings, outcomes, data) -> str:
     lines = []
@@ -436,6 +643,9 @@ def render_text(findings, outcomes, data) -> str:
         why = f" ({o.reason})" if o.reason else ""
         lines.append(f"# {o.check}: {o.status}{cov} findings={len(o.findings)}{why}")
     s = data["summary"]
+    lang = data.get("language") or {}
+    if lang:
+        lines.append(f"# language: {lang['language']} ({lang['source']})")
     lines.append(
         f"# run {data['run_id']}: {s['findings']} finding(s) {s['by_severity']}; "
         f"suppressed {s['suppressed']}"
@@ -444,6 +654,50 @@ def render_text(findings, outcomes, data) -> str:
 
 
 # =============================================================== stored runs
+
+def cmd_emissions(args, ctx) -> Result:
+    if args.record and ctx["format"] != "jsonl":
+        raise CliError(USAGE, "--record requires --format jsonl", "record-format")
+    captured = store.load_capture(args.run, include_text=args.include_text)
+    run_id = captured["data"]["run_id"]
+    ctx["run_id"] = run_id
+    selected = emissions.select(
+        captured, keys=args.key or (), unit=args.unit, reportable_only=args.reportable_only,
+        section=args.section, record_type=args.record, include_text=args.include_text,
+        all_signals=args.all_signals,
+    )
+    effect = Effect("R", reads=[store.run_path(run_id)])
+    selected.update(command="emissions", effect=effect.as_dict())
+    ctx["emission_envelope"] = selected
+    data = selected["data"]
+    block = data["emissions"]
+    lines = [
+        f"{run_id} · {selected['status']} · {block['completeness']} capture",
+        f"{len(block['documents'])} document(s) · {len(data['findings'])} finding(s) · "
+        f"{len(block['signals'])} signal(s) · {len(block['aggregates'])} aggregate(s)",
+    ]
+    lines.extend(
+        f"{finding['path']}:{finding['line']}:{finding['column']} {finding['rule']} {finding['message']}"
+        for finding in data["findings"]
+    )
+    return Result(captured["exit_code"], data, effect=effect, text="\n".join(lines))
+
+
+def cmd_baseline(args, ctx) -> Result:
+    from .baseline import build_reference
+
+    store.baseline_path(args.name)
+    reference_ctx = dict(ctx)
+    source = parse(COMMANDS, version(), ["check", "quality", *args.files, "--emit", "--local-only"])
+    fresh = cmd_check(source, reference_ctx)
+    block = fresh.data["emissions"]
+    reference = build_reference(args.name, block["aggregates"], block["provenance"]["input_hashes"])
+    if not reference["distribution"]:
+        raise CliError(UNAVAILABLE, "baseline has no completely measured occurrence rates", "empty-reference")
+    path = store.save_baseline(reference)
+    return Result(OK, {"reference": reference, "path": str(path)},
+                  effect=Effect("S", reads=[item["path"] for item in fresh.data["inputs"]], writes=[str(path)]))
+
 def cmd_findings(args, ctx) -> Result:
     record, fs = store.load(args.run)
     if args.check:
@@ -539,7 +793,14 @@ def cmd_rerun(args, ctx) -> Result:
             *(["--model", req["model"]] if req.get("model") else []),
             *(["--runs", str(req["runs"])] if req.get("runs") else []),
             *(["--offline"] if req.get("offline") else []),
+            *(["--lang", req["lang"]] if req.get("lang") else []),
             *(["--include-comments"] if req.get("include_comments") else []),
+            *(["--emit"] if req.get("emit") else []),
+            *(["--include-text"] if req.get("include_text") else []),
+            *(["--document-key", req["document_key"]] if req.get("document_key") else []),
+            *(["--reference-baseline", req["reference_baseline"]] if req.get("reference_baseline") else []),
+            *(["--changed-since", req["changed_since"]] if req.get("changed_since") else []),
+            *(value for key in (req.get("only_key") or []) for value in ("--only-key", key)),
             *(
                 ["--input-format", req["input_format"]]
                 if req.get("input_format")
@@ -548,7 +809,10 @@ def cmd_rerun(args, ctx) -> Result:
         ]
     )
     res = cmd_check(ns, ctx)
-    _r, new = store.load(ctx["run_id"])
+    if req.get("emit"):
+        new = res.data["findings"]
+    else:
+        _r, new = store.load(ctx["run_id"])
     d = _diff(old, new)
     res.data["rerun_of"] = record["run_id"]
     res.data["diff"] = {
@@ -602,7 +866,7 @@ def cmd_checks(args, ctx) -> Result:
     rows = []
     for name in engines.ALL:
         e = engines.get(name)
-        av = e.availability(ctx)
+        av = e.availability(ctx | {"document_maps": {}}) if name in engines.ANALYTICAL else e.availability(ctx)
         rows.append(
             {
                 "check": name,
@@ -614,8 +878,12 @@ def cmd_checks(args, ctx) -> Result:
                 "version": av.version,
                 "reason": av.reason,
                 "hint": av.hint,
+                "capture_only": name in engines.ANALYTICAL,
+                "keys": sorted(engines.catalogue(name)),
                 "effects": {
                     "local": e.runs_locally,
+                    "capture_remote_optional": name in {"quality", "logic", "citations"},
+                    "capture_ai_cache_only": name == "ai",
                     "network": e.network,
                     "spend": e.spend,
                     "text_leaves_machine": not e.runs_locally,
@@ -665,8 +933,10 @@ def cmd_doctor(args, ctx) -> Result:
 
 
 EXPLAIN_TOPICS = {
-    "comments": "Reviewer comments and tracked changes are hidden by default (no check reads or reports "
-    "inside them; `fix` cannot edit them) and counted per input under `comments`. Recognised: Google "
+    "comments": "Reviewer comments and tracked changes are masked by default and counted per input "
+    "under `comments`. Findings and fixes exclude masked comments. Legacy copyedit can still send "
+    "them in model prompts; use `check copyedit FILE --emit` for the masked input or `--local-only` "
+    "to skip model calls. Recognised: Google "
     "Docs HTML exports (#cmnt anchors + definitions), Word via mammoth (#comment-N) or pandoc "
     "--track-changes=all ([..]{.comment-start}, {.deletion}, {.insertion}), the gdoc-comments skill's "
     "[a] markers + '## Reviewer comments', CriticMarkup ({>> <<} {-- --} {++ ++} {~~ ~> ~~} {== ==}), "
@@ -690,7 +960,7 @@ EXPLAIN_TOPICS = {
     "`allow_remote = false` refuses them unless --allow-remote; --local-only skips them.",
     "exit-codes": "\n".join(f"{k}: {v}" for k, v in EXIT_MEANINGS.items()),
     "config": "Discovery: --config, nearest .writing.toml, ~/.config/writing/config.toml. Keys: language "
-    "(en-US|en-GB), private, allow_remote, max_cost_usd, [dictionary] words/files, "
+    "(auto|en-US|en-GB; default auto detects the spelling variant from the text and reports it, --lang overrides), private, allow_remote, max_cost_usd, [dictionary] words/files, "
     "[checks.<name>] disable_rules, [checks.copyedit] models/chunk_words/parallel/runs, "
     "[checks.ai] enabled, [engines.languagetool] url/auto_start/port/image/lifecycle (per-run: started for a run and removed after it unless another run holds a lease or `writing engine start` pinned it; persistent: kept running). Sidecars: "
     ".writing-words.txt, .writing-ignores.jsonl. Inline: <!-- writing-ignore [check[/RULE]] --> "
@@ -719,7 +989,14 @@ def cmd_explain(args, ctx) -> Result:
         return res
     for c in COMMANDS:
         if c.name == topic:
-            res = Result(OK, c.as_dict())
+            details = c.as_dict()
+            if topic == "emissions":
+                path = os.path.join(os.path.dirname(_SKILL_MD), "knowledge", "proofing-emissions.md")
+                with open(path, encoding="utf-8") as file:
+                    guide = file.read()
+                details.update(emissions.schema_inventory(), documentation=path, guide=guide)
+                return Result(OK, details, text=guide.rstrip())
+            res = Result(OK, details)
             res.text = f"{c.name}: {c.details}\n" + "\n".join(
                 f"  e.g. {e}" for e in c.examples
             )
@@ -736,6 +1013,11 @@ def cmd_explain(args, ctx) -> Result:
             "opt_in": e.opt_in,
             "default": topic in engines.DEFAULT_SET,
             "details": getattr(e, "details", ""),
+            "catalogue": engines.catalogue(topic),
+            "keys": sorted(engines.catalogue(topic)),
+            "capture_only": topic in engines.ANALYTICAL,
+            "capture_remote_optional": topic in {"quality", "logic", "citations"},
+            "capture_ai_cache_only": topic == "ai",
         }
         res = Result(OK, d)
         res.text = f"{topic}: {e.summary}\n{d['details']}"
@@ -758,6 +1040,7 @@ def cmd_contract(args, ctx) -> Result:
         {
             "cli": "writing",
             "contract_version": CONTRACT_VERSION,
+            "emissions": emissions.schema_inventory(),
             "version": version(),
             "commands": [c.as_dict() for c in COMMANDS],
             "exit_codes": EXIT_MEANINGS,
@@ -825,6 +1108,38 @@ COMMANDS = (
             "writing check copyedit --text 'They was late.'",
             "writing check --local-only --format text draft.md",
         ),
+    ),
+    Command(
+        "emissions", "replay a sealed analytical capture",
+        "Replay the original run status and typed data. Key selectors are ORed, then combined with "
+        "unit kind, reportable disposition and section (including descendants). Supporting maps, "
+        "domain observations and receipts remain available. --include-text requires a captured display "
+        "snapshot. Replay shows supporting signals and referenced evidence by default; --all-signals "
+        "keeps every signal in scope. JSONL has ordered typed records and a count/hash footer with omitted "
+        "signals by verdict; --record restricts its body.",
+        "R",
+        (
+            Arg("run", "run id or last", positional=True),
+            Arg("include_text", "include captured display text", flags=("--include-text",), is_flag=True),
+            Arg("key", "only this captured key (repeat for OR)", flags=("--key",), repeated=True),
+            Arg("unit", "only this unit kind", flags=("--unit",), choices=("sentence", "paragraph", "section")),
+            Arg("reportable_only", "only findings with reportable gates", flags=("--reportable-only",), is_flag=True),
+            Arg("section", "short section ID or unique locator", flags=("--section",)),
+            Arg("all_signals", "include all captured signals in scope", flags=("--all-signals",), is_flag=True),
+            Arg("record", "only this JSONL body record type", flags=("--record",), choices=emissions.RECORD_TYPES),
+        ),
+        ("writing emissions last --format jsonl --record finding", "writing emissions last --include-text"),
+    ),
+    Command(
+        "baseline", "build a local reference baseline",
+        "Build a named, digest-validated distribution of completely measured local occurrence rates.",
+        "S",
+        (
+            Arg("action", "build", positional=True, choices=("build",)),
+            Arg("name", "reference name", positional=True),
+            Arg("files", "reference documents", positional=True, nargs="+"),
+        ),
+        ("writing baseline build NAME draft.md",),
     ),
     Command(
         "findings",
@@ -1022,6 +1337,8 @@ COMMANDS = (
 )
 HANDLERS = {
     "check": cmd_check,
+    "emissions": cmd_emissions,
+    "baseline": cmd_baseline,
     "findings": cmd_findings,
     "diff": cmd_diff,
     "rerun": cmd_rerun,
@@ -1083,8 +1400,26 @@ def main(argv: list[str] | None = None) -> int:
     env = envelope(
         command, res, version(), int((time.monotonic() - t0) * 1000), ctx.get("run_id")
     )
+    if "capture" in ctx and "emissions" in res.data:
+        record, include_text = ctx["capture"]
+        try:
+            snapshot = dict(env, command="check")
+            emissions.validate(snapshot, ctx["document_maps"], include_text=include_text)
+            model_cache = ctx["call_budget"].saved_cache
+            store.save_capture(ctx["run_id"], record, snapshot, include_text, model_cache)
+            ctx["emission_envelope"] = snapshot
+        except (CliError, OSError, KeyboardInterrupt) as exc:
+            code = exc.code if isinstance(exc, CliError) else INTERRUPTED if isinstance(exc, KeyboardInterrupt) else ERROR
+            diag = exc.diag if isinstance(exc, CliError) else "capture-write"
+            res = Result(code, diagnostics=[Diagnostic(diag, "error", str(exc) or "capture interrupted")])
+            env = envelope(command, res, version(), int((time.monotonic() - t0) * 1000), ctx.get("run_id"))
+    env = ctx.get("emission_envelope", env)
     fmt = ctx.get("format", "json")
-    if (
+    if fmt == "jsonl" and "emission_envelope" in ctx:
+        for line in emissions.stream(env):
+            sys.stdout.buffer.write(line)
+        sys.stdout.buffer.flush()
+    elif (
         fmt == "text"
         and res.text is not None
         and res.exit_code in (OK, FOUND, PARTIAL, ERROR)

@@ -226,6 +226,7 @@ def matches_for(doc, ctx) -> tuple[list[dict], int]:
     """All LanguageTool matches for doc's selection, cached; returns (matches, checked_chars)."""
     url = base_url(ctx)
     lang = ctx["cfg"].get("language", default="en-US")
+    lang = "en-US" if lang == "auto" else lang  # unresolved outside `check`
     key = (url, doc.sha256, doc.sel_start, doc.sel_end, lang, doc.tm.comments_hidden)
     with _cache_lock:
         if key in _cache:

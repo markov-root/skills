@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "decision": {"enum": ["needed", "covered", "unnecessary", "uncertain"]},
+    "quote": {"type": "string"},
+    "reason": {"type": "string"}
+  },
+  "required": ["decision", "quote", "reason"],
+  "additionalProperties": false
+}

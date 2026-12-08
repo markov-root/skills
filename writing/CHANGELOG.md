@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.20.0 — 2026-12-03
+
+- `--changed-since RUN` reuses cached model judgements for unchanged paragraphs (private, run-retention cache keyed by paragraph id, content, prompt digest, model family and policy); only changed windows call models. Default concurrency 8. `summary.model_calls` adds wall time and cache hit rate. Documents with inline data-URI images and escaped-parenthesis links no longer crash the document map; images are excluded from counts and model input.
+
+## 0.19.1 — 2026-12-03
+
+- Model calls batch up to five paragraphs, reserve budget from the actual prompt size, release it on timeout or failure, retry once, and run at most three at a time. `summary.model_calls` reports attempts, successes, timeouts, retries, parked calls and spend per check.
+
+## 0.19.0 — 2026-12-03
+
+- Model votes count by served vendor/family: GLM and DeepSeek stages are two independence groups; repeats and variants of one family stay one. Quality and citations use a second alias when configured. `writing explain emissions` documents model keys, `--model`, grouping, corpus/style opt-ins, cost reservation and promotion.
+
+## 0.18.0 — 2026-12-03
+
+- `writing check --emit` captures the revision, mapped findings, measurements,
+  and producer receipts for quality, logic, citations, reading metrics, and
+  proofing. `--local-only` runs the available local operations.
+- `writing emissions` replays sealed evidence as JSON, typed JSONL, or text.
+  Findings include unit locators. Replay includes supporting and referenced
+  signals by default. Use `--all-signals` for a complete signal export and
+  `--include-text` to retrieve a display snapshot stored by the original run.
+- Named reference baselines compare eligible local occurrence rates. Reading
+  and editorial assessments report evidence and limits without a writing grade.
+
+## 0.17.0 — 2026-12-03
+
+- **`writing check` detects the spelling variant** instead of assuming en-US (`language = "auto"`,
+  the new default). It counts US/UK marker words in the prose (code and markup do not vote) and checks
+  spelling, grammar and copyedit in that variant; British text no longer comes back as dozens of
+  false spelling errors. The envelope and `--format text` report the language and where it came
+  from (`detected`, `detected-fallback`, `config`, `--lang`).
+- New `--lang auto|en-US|en-GB` on `check` (kept by `rerun`). A pinned variant that the text clearly
+  contradicts raises a `language-mismatch` warning. `fix` re-checks in the run's language.
+
 ## 0.16.0 — 2026-12-01
 
 - **LanguageTool runs per check run by default** (`[engines.languagetool] lifecycle = "per-run"`):

@@ -43,6 +43,7 @@ class Finding:
     occurrences: int = 1
     related: list[str] = field(default_factory=list)
     extra: dict = field(default_factory=dict)
+    emission: dict | None = None
 
     def as_dict(self) -> dict:
         d = asdict(self)
@@ -50,6 +51,8 @@ class Finding:
             d.pop("related")
         if not d["extra"]:
             d.pop("extra")
+        if d["emission"] is None:
+            d.pop("emission")
         return d
 
 
@@ -94,7 +97,7 @@ def locate(f: Finding, text: str, line_col, line_offset: int = 0) -> Finding:
     f.id = fingerprint(f.check, f.rule, f.path, text, f.offset, f.length)
     uniq = [s for s in dict.fromkeys(f.suggestions) if s != f.match]
     f.suggestions = uniq
-    if len(uniq) == 1:
+    if len(uniq) == 1 and f.emission is None:
         f.fix = {"offset": f.offset, "length": f.length, "replacement": uniq[0]}
     if not f.engines:
         f.engines = [f.engine]
@@ -111,7 +114,8 @@ def merge_overlapping(findings: list[Finding]) -> list[Finding]:
     for f in sorted(findings, key=lambda x: (x.path, x.offset, x.check)):
         merged = False
         for g in out:
-            if g.path != f.path or g.check == f.check:
+            if (g.path != f.path or g.check == f.check
+                    or f.emission is not None or g.emission is not None):
                 continue
             if f.offset <= g.offset + max(g.length, 1) and g.offset <= f.offset + max(
                 f.length, 1

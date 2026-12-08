@@ -1,0 +1,66 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "judgments", "rejected"
+  ],
+  "properties": {
+    "rejected": {"type": "array", "items": {"type": "integer"}},
+    "judgments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "unit_id",
+          "verdict",
+          "type",
+          "premise_unit_id",
+          "premise_quote",
+          "conclusion_quote",
+          "warrant",
+          "reason"
+        ],
+        "properties": {
+          "unit_id": {
+            "type": "string"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "supports",
+              "rejects",
+              "abstains"
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "missing_warrant",
+              "unsupported_leap",
+              "contradiction",
+              "circularity",
+              "overgeneralisation",
+              "none"
+            ]
+          },
+          "premise_unit_id": {
+            "type": "string"
+          },
+          "premise_quote": {
+            "type": "string"
+          },
+          "conclusion_quote": {
+            "type": "string"
+          },
+          "warrant": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

@@ -35,6 +35,8 @@ class Arg:
                 kw["nargs"] = self.nargs
             if self.metavar:
                 kw["metavar"] = self.metavar
+            if self.choices:
+                kw["choices"] = self.choices
             p.add_argument(self.dest, **kw)
             return
         kw["dest"] = self.dest
@@ -62,6 +64,8 @@ class Arg:
             d["kind"] = "positional"
             if self.nargs:
                 d["nargs"] = self.nargs
+            if self.choices:
+                d["choices"] = list(self.choices)
         else:
             d["flags"] = list(self.flags)
             if self.is_flag:

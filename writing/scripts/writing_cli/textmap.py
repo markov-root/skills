@@ -60,6 +60,19 @@ class Segment:
         return self.end - self.start
 
 
+@dataclass(frozen=True)
+class LinkSpan:
+    """The source boundaries of one parsed Markdown link, before mask coalescing."""
+
+    start: int
+    label_end: int
+    end: int
+
+    @property
+    def label_start(self) -> int:
+        return self.start + 1
+
+
 @dataclass
 class TextMap:
     text: str
@@ -68,6 +81,9 @@ class TextMap:
     _line_starts: list[int] = field(default_factory=list, repr=False)
     comment_stats: dict = field(default_factory=dict)
     comments_hidden: bool = True
+    redact_annotation: bool = False
+    links: list[LinkSpan] = field(default_factory=list)
+    data_images: list[tuple[int, int]] = field(default_factory=list, repr=False)
 
     # ------------------------------------------------------------------ geometry
     def line_starts(self) -> list[int]:
@@ -161,6 +177,18 @@ class TextMap:
                 out.append((s, e))
         return out
 
+    def redact_data_images(self, start: int, end: int) -> str:
+        """Blank embedded image payloads while retaining source character widths."""
+        cursor = start
+        pieces = []
+        for image_start, image_end in self.data_images:
+            a, b = max(image_start, start), min(image_end, end)
+            if a < b:
+                pieces.extend((self.text[cursor:a], " " * (b - a)))
+                cursor = b
+        pieces.append(self.text[cursor:end])
+        return "".join(pieces)
+
     def annotation(self, start: int = 0, end: int | None = None) -> list[dict]:
         """LanguageTool AnnotatedText for [start, end): offsets map back exactly."""
         end = len(self.text) if end is None else end
@@ -169,11 +197,18 @@ class TextMap:
             a, b = max(s.start, start), min(s.end, end)
             if a >= b:
                 continue
-            piece = self.text[a:b]
+            piece = self.redact_data_images(a, b)
             if s.kind == TEXT:
                 items.append({"text": piece})
             else:
                 interp = _interpret_as(s.reason, piece)
+                if self.redact_annotation:
+                    # AnnotatedText offsets count UTF-16. Keep source widths while
+                    # excluding the original hidden content from the request.
+                    piece = "".join(
+                        char if char in "\r\n" else "\U00010000" if ord(char) > 0xFFFF else " "
+                        for char in piece
+                    )
                 item = {"markup": piece}
                 if interp:
                     item["interpretAs"] = interp
@@ -229,6 +264,17 @@ def _interpret_as(reason: str, piece: str) -> str:
     return ""
 
 
+_DATA_IMAGE = re.compile(
+    r"\bdata:image/[a-z0-9.+-]+(?:;[a-z0-9_.+-]+=[^\s;,<>\])]+)*;base64,[a-z0-9+/=_-]+",
+    re.I,
+)
+
+
+def redact_embedded_data_images(text: str) -> str:
+    """Blank ASCII data URI payloads in otherwise unprojected prompt material."""
+    return _DATA_IMAGE.sub(lambda match: " " * len(match.group()), text)
+
+
 # ============================================================================ build
 def build(text: str, fmt: str, comments: bool = True) -> TextMap:
     """Classify `text`. With comments=True (default) reviewer comments and tracked
@@ -251,12 +297,17 @@ def build(text: str, fmt: str, comments: bool = True) -> TextMap:
             blocks.append((a, b, reason))
 
         stats = _comments.mask(text, fmt, hide, syntax)
+    links: list[LinkSpan] = []
     if fmt == "md":
-        _mask_markdown(text, mask, reasons, blocks)
+        _mask_markdown(text, mask, reasons, blocks, links)
     elif fmt == "tex":
         _mask_latex(text, mask, reasons, blocks)
+    data_images = [match.span() for match in _DATA_IMAGE.finditer(text)]
+    for start, end in data_images:
+        _set(mask, reasons, start, end, HIDDEN, "data-image")
     segments = _segments(text, mask, reasons)
-    tm = TextMap(text=text, fmt=fmt, segments=segments, comment_stats=stats, comments_hidden=comments)
+    tm = TextMap(text=text, fmt=fmt, segments=segments, comment_stats=stats, comments_hidden=comments,
+                 links=links, data_images=data_images)
     _verify(tm, blocks)
     return tm
 
@@ -350,7 +401,7 @@ _EMAIL_AUTOLINK = re.compile(r"<[^\s<>@]+@[^\s<>]+>")
 _HTML_INLINE = re.compile(r"<!--.*?-->|</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>", re.S)
 
 
-def _mask_markdown(text, mask, reasons, blocks):
+def _mask_markdown(text, mask, reasons, blocks, links):
     raw = text.split("\n")
     # CRLF: match on lines without the trailing \r; offsets use the raw lengths.
     lines = [ln[:-1] if ln.endswith("\r") else ln for ln in raw]
@@ -448,7 +499,7 @@ def _mask_markdown(text, mask, reasons, blocks):
             while j < n and lines[j].strip() and "|" in lines[j]:
                 _mask_table_row(text, mask, reasons, starts[j], lines[j])
                 j += 1
-            _inline_lines(text, mask, reasons, starts, lines, i, j - 1)
+            _inline_lines(text, mask, reasons, starts, lines, i, j - 1, links)
             i, prev_blank = j, False
             continue
         # paragraph-ish block: collect until blank line or a new block start
@@ -492,7 +543,7 @@ def _mask_markdown(text, mask, reasons, blocks):
             fd = _FOOTDEF.match(rest)
             if fd:
                 _set(mask, reasons, s0 + off, s0 + off + fd.end(), SYNTAX, "footnote-definition")
-        _inline_lines(text, mask, reasons, starts, lines, i, j)
+        _inline_lines(text, mask, reasons, starts, lines, i, j, links)
         i, prev_blank = j + 1, False
 
 
@@ -516,18 +567,29 @@ def _mask_table_row(text, mask, reasons, s0, line):
         _set(mask, reasons, s0 + m.start(), s0 + m.end(), SYNTAX, "table-pipe")
 
 
-def _inline_lines(text, mask, reasons, starts, lines, i, j):
+def _inline_lines(text, mask, reasons, starts, lines, i, j, links):
     s = starts[i]
     e = starts[j] + len(lines[j])
-    _mask_inline(text, mask, reasons, s, e)
+    _mask_inline(text, mask, reasons, s, e, links)
 
 
-def _mask_inline(text, mask, reasons, start, end):
+def _mask_inline(text, mask, reasons, start, end, links):
     """Inline constructs inside one paragraph [start, end); never crosses it."""
     seg = text[start:end]
 
     def hide(a, b, reason, kind=HIDDEN):
         _set(mask, reasons, start + a, start + b, kind, reason)
+
+    def take_link(a, close, stop):
+        if mask[start + a] != HIDDEN:
+            links.append(LinkSpan(start + a, start + close, start + stop))
+        take(a, a + 1, "link-bracket", SYNTAX)
+        take(close, stop, "link-target")
+        # A destination can contain characters already identified as inline
+        # math or an autolink. They belong to the destination's mask.
+        for index in range(start + close, start + stop):
+            if reasons[index] in {"inline-math", "inline-code", "autolink", "html-inline"}:
+                reasons[index] = "link-target"
 
     # 1. code spans (highest precedence): backtick runs of equal length
     taken = [False] * len(seg)
@@ -595,8 +657,7 @@ def _mask_inline(text, mask, reasons, start, end):
                     if image:
                         take(k - 1, pclose + 1, "image")
                     else:
-                        take(k, k + 1, "link-bracket", SYNTAX)
-                        take(close, pclose + 1, "link-target")
+                        take_link(k, close, pclose + 1)
                     k = pclose + 1
                     continue
             if nxt < len(seg) and seg[nxt] == "[":
@@ -605,8 +666,7 @@ def _mask_inline(text, mask, reasons, start, end):
                     if image:
                         take(k - 1, rclose + 1, "image")
                     else:
-                        take(k, k + 1, "link-bracket", SYNTAX)
-                        take(close, rclose + 1, "link-target")
+                        take_link(k, close, rclose + 1)
                     k = rclose + 1
                     continue
             k += 1

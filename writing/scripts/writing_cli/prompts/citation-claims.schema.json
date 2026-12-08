@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "properties": {
+    "claims": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "quote": {"type": "string"},
+          "claim": {"type": "string"},
+          "question": {"type": "string"},
+          "priority": {"enum": ["high", "medium", "low"]},
+          "basis": {"enum": ["quantitative", "dated-event", "attribution", "pivotal", "empirical", "legal", "general"]}
+        },
+        "required": ["quote", "claim", "question", "priority", "basis"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["claims"],
+  "additionalProperties": false
+}

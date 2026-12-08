@@ -1,0 +1,68 @@
+{
+  "type": "object",
+  "properties": {
+    "paragraphs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "paragraph_id": {
+            "type": "string"
+          },
+          "claims": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "quote": {
+                  "type": "string"
+                },
+                "claim": {
+                  "type": "string"
+                },
+                "question": {
+                  "type": "string"
+                },
+                "priority": {
+                  "enum": [
+                    "high",
+                    "medium",
+                    "low"
+                  ]
+                },
+                "basis": {
+                  "enum": [
+                    "quantitative",
+                    "dated-event",
+                    "attribution",
+                    "pivotal",
+                    "empirical",
+                    "legal",
+                    "general"
+                  ]
+                }
+              },
+              "required": [
+                "quote",
+                "claim",
+                "question",
+                "priority",
+                "basis"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "paragraph_id",
+          "claims"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "paragraphs"
+  ],
+  "additionalProperties": false
+}

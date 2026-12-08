@@ -1,0 +1,223 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.writing.invalid/emissions/v1/document-map.schema.json",
+  "title": "Writing document map",
+  "$defs": {
+    "unit": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "common.schema.json#/$defs/unit_id"},
+        "kind": {"$ref": "common.schema.json#/$defs/scope"},
+        "parent_id": {"anyOf": [{"$ref": "common.schema.json#/$defs/id"}, {"type": "null"}]},
+        "ordinal": {"type": "integer", "minimum": 0},
+        "label": {"type": "string"},
+        "spans": {"$ref": "common.schema.json#/$defs/spans"},
+        "match_basis": {"enum": ["content", "context", "ordinal"]},
+        "legacy_locator": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "locator": {"type": "string", "minLength": 1}
+      },
+      "required": [
+        "id",
+        "kind",
+        "parent_id",
+        "ordinal",
+        "label",
+        "spans",
+        "match_basis",
+        "locator",
+        "legacy_locator"
+      ]
+    },
+    "section": {
+      "allOf": [
+        {"$ref": "document-map.schema.json#/$defs/unit"},
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "section"},
+            "level": {"type": "integer", "minimum": 0},
+            "child_ids": {
+              "type": "array",
+              "items": {"$ref": "common.schema.json#/$defs/unit_id"},
+              "uniqueItems": true
+            },
+            "id": {"type": "string", "pattern": "^sec_[0-9a-f]{12}$"},
+            "locator": {"type": "string", "minLength": 1}
+          },
+          "required": ["kind", "level", "child_ids"]
+        }
+      ]
+    },
+    "paragraph": {
+      "allOf": [
+        {"$ref": "document-map.schema.json#/$defs/unit"},
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "paragraph"},
+            "sentence_ids": {
+              "type": "array",
+              "items": {"$ref": "common.schema.json#/$defs/unit_id"},
+              "uniqueItems": true
+            },
+            "id": {"type": "string", "pattern": "^p_[0-9a-f]{12}$"},
+            "locator": {"type": "string", "minLength": 1}
+          },
+          "required": ["kind", "sentence_ids"]
+        }
+      ]
+    },
+    "sentence": {
+      "allOf": [
+        {"$ref": "document-map.schema.json#/$defs/unit"},
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "sentence"},
+            "words": {"type": "integer", "minimum": 0},
+            "id": {"type": "string", "pattern": "^s_[0-9a-f]{12}$"},
+            "locator": {"type": "string", "minLength": 1}
+          },
+          "required": ["kind", "words"]
+        }
+      ]
+    },
+    "view": {
+      "type": "object",
+      "properties": {
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "chars": {"type": "integer", "minimum": 0},
+        "bytes": {"type": "integer", "minimum": 0}
+      },
+      "required": ["sha256", "chars", "bytes"]
+    },
+    "projection": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "op": {"enum": ["copy", "replace", "separator"]},
+          "source": {"$ref": "common.schema.json#/$defs/span"},
+          "target": {"$ref": "common.schema.json#/$defs/span"}
+        },
+        "required": ["op", "source", "target"]
+      }
+    },
+    "document_fields": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "common.schema.json#/$defs/id"},
+        "input_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "id_algorithm": {"type": "string"},
+        "path": {"type": "string"},
+        "coordinate_basis": {"enum": ["file", "chunk"]},
+        "line_origin": {"type": "integer", "minimum": 1},
+        "selection": {"$ref": "common.schema.json#/$defs/span"},
+        "selection_policy": {"type": "string"},
+        "views": {
+          "type": "object",
+          "properties": {
+            "original": {"$ref": "document-map.schema.json#/$defs/view"},
+            "display": {"$ref": "document-map.schema.json#/$defs/view"},
+            "prose": {"$ref": "document-map.schema.json#/$defs/view"}
+          },
+          "required": ["original", "display", "prose"]
+        },
+        "maps": {
+          "type": "object",
+          "properties": {
+            "original_to_display": {"$ref": "document-map.schema.json#/$defs/projection"},
+            "display_to_prose": {"$ref": "document-map.schema.json#/$defs/projection"}
+          },
+          "required": ["original_to_display", "display_to_prose"]
+        },
+        "text": {
+          "type": "object",
+          "properties": {
+            "original": {"type": "string"},
+            "display": {"type": "string"},
+            "prose": {"type": "string"}
+          },
+          "required": []
+        },
+        "reconciliations": {"description": "Reserved for a later minor. Omit in v1.", "not": {}},
+        "unit_digests": {
+          "type": "object",
+          "propertyNames": {"$ref": "common.schema.json#/$defs/unit_id"},
+          "additionalProperties": {"$ref": "common.schema.json#/$defs/unit_digest"}
+        }
+      },
+      "required": [
+        "id",
+        "input_sha256",
+        "id_algorithm",
+        "path",
+        "coordinate_basis",
+        "line_origin",
+        "selection",
+        "selection_policy",
+        "views",
+        "maps",
+        "unit_digests"
+      ]
+    }
+  },
+  "type": "object",
+  "properties": {
+    "id": {"$ref": "common.schema.json#/$defs/id"},
+    "input_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "id_algorithm": {"type": "string"},
+    "path": {"type": "string"},
+    "coordinate_basis": {"enum": ["file", "chunk"]},
+    "line_origin": {"type": "integer", "minimum": 1},
+    "selection": {"$ref": "common.schema.json#/$defs/span"},
+    "selection_policy": {"type": "string"},
+    "views": {
+      "type": "object",
+      "properties": {
+        "original": {"$ref": "document-map.schema.json#/$defs/view"},
+        "display": {"$ref": "document-map.schema.json#/$defs/view"},
+        "prose": {"$ref": "document-map.schema.json#/$defs/view"}
+      },
+      "required": ["original", "display", "prose"]
+    },
+    "maps": {
+      "type": "object",
+      "properties": {
+        "original_to_display": {"$ref": "document-map.schema.json#/$defs/projection"},
+        "display_to_prose": {"$ref": "document-map.schema.json#/$defs/projection"}
+      },
+      "required": ["original_to_display", "display_to_prose"]
+    },
+    "sections": {"type": "array", "items": {"$ref": "document-map.schema.json#/$defs/section"}},
+    "paragraphs": {"type": "array", "items": {"$ref": "document-map.schema.json#/$defs/paragraph"}},
+    "sentences": {"type": "array", "items": {"$ref": "document-map.schema.json#/$defs/sentence"}},
+    "text": {
+      "type": "object",
+      "properties": {"original": {"type": "string"}, "display": {"type": "string"}, "prose": {"type": "string"}},
+      "required": []
+    },
+    "reconciliations": {"description": "Reserved for a later minor. Omit in v1.", "not": {}},
+    "unit_digests": {
+      "type": "object",
+      "propertyNames": {"$ref": "common.schema.json#/$defs/unit_id"},
+      "additionalProperties": {"$ref": "common.schema.json#/$defs/unit_digest"}
+    }
+  },
+  "required": [
+    "id",
+    "input_sha256",
+    "id_algorithm",
+    "path",
+    "coordinate_basis",
+    "line_origin",
+    "selection",
+    "selection_policy",
+    "views",
+    "maps",
+    "sections",
+    "paragraphs",
+    "sentences",
+    "unit_digests"
+  ]
+}

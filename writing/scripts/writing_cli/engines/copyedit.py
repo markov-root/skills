@@ -181,6 +181,7 @@ class Copyedit(Engine):
     ) -> tuple[dict | None, str]:
         timeout = int(ctx["cfg"].get("checks", "copyedit", "timeout_s", default=300))
         language = ctx["cfg"].get("language", default="en-US")
+        language = "en-US" if language == "auto" else language
         prompt = _prompt(text, language, ctx["cfg"].words)
         last_reason = "no model in chain"
         for i, alias in enumerate(models):
@@ -242,7 +243,7 @@ class Copyedit(Engine):
             with self._lock:
                 if spent["stopped"]:
                     return job, None, "cost limit reached"
-            env, used = self._run_chunk(d.text[a:b], ctx, models, fallbacks)
+            env, used = self._run_chunk(d.tm.redact_data_images(a, b), ctx, models, fallbacks)
             if env:
                 cost = (env.get("usage") or {}).get("cost_usd") or 0.0
                 with self._lock:
@@ -265,7 +266,7 @@ class Copyedit(Engine):
             if env.get("run_id"):
                 run_ids.append(env["run_id"])
             checked_spans.setdefault(d.path, set()).add((a, b))
-            chunk, positions = d.text[a:b], set()
+            chunk, positions = d.tm.redact_data_images(a, b), set()
             for item in env["json"].get("findings", []):
                 got = anchor(
                     chunk, item.get("quote", ""), item.get("correction", ""), positions

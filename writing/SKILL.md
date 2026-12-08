@@ -24,7 +24,7 @@ compatibility: >-
   and shell tools.
 metadata:
   author: markov-root
-  version: "0.16.0"
+  version: "0.20.0"
 ---
 
 # writing
@@ -227,14 +227,25 @@ deliberate choice with `ignore ID --reason`. Findings are evidence, not verdicts
 the tool never rewrites style or resolves disagreements between engines.
 
 - **Comments:** reviewer comments and tracked deletions (Google Docs, Word, CriticMarkup,
-  LaTeX `\todo`, …) are hidden from every check by default and counted in the report;
-  `--include-comments` checks them. `scripts/writing explain comments` lists the formats.
+  LaTeX `\todo`, …) are masked by default and counted in the report.
+  `--include-comments` checks them. Legacy copyedit can still send masked comments
+  to its model. Use `scripts/writing check copyedit FILE --emit` for the
+  masked prose input or `--local-only` to skip model calls.
+  `scripts/writing explain comments` lists the formats.
+- **Spelling variant:** en-US vs en-GB is detected from the prose (Oxford
+  -ize with -our reads as en-GB) and reported as `# language: … (detected)`;
+  too few markers falls back to en-US and says so. `--lang en-GB|en-US` or
+  `language = "…"` in `.writing.toml` pins it, and a pinned variant that
+  disagrees with the text raises `language-mismatch`.
 - **Privacy:** `copyedit` (and opt-in `ai`) send text off the machine. Use
   `--local-only`, or set `private = true` in the project's `.writing.toml`.
 - **Trust the report's own checks:** a check that is `partial`, `parked`,
   `unavailable` or `failed` (exit 12) did not cover everything — say so rather
   than calling the text clean. Coverage, masked text and model fallbacks are in
   the envelope.
+- **Analytical capture:** `scripts/writing check quality logic citations reading-map FILE --emit --local-only`
+  seals findings and their evidence for replay. Use `scripts/writing explain emissions` for filters,
+  complete export, and the optional display snapshot. [Capture and replay guide](knowledge/proofing-emissions.md)
 - Surface: `scripts/writing explain [workflow|integrity|config|privacy]`,
   `scripts/writing doctor`. Engines (LanguageTool via Docker, rumdl, lychee,
   `team` for copyedit) are optional; missing ones are reported, never faked.

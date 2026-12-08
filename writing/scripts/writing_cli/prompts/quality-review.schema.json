@@ -1,0 +1,54 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "judgments", "rejected"
+  ],
+  "properties": {
+    "rejected": {"type": "array", "items": {"type": "integer"}},
+    "judgments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "unit_id",
+          "key",
+          "verdict",
+          "quote",
+          "related_unit_id",
+          "related_quote",
+          "reason"
+        ],
+        "properties": {
+          "unit_id": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "supports",
+              "rejects",
+              "abstains"
+            ]
+          },
+          "quote": {
+            "type": "string"
+          },
+          "related_unit_id": {
+            "type": "string"
+          },
+          "related_quote": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

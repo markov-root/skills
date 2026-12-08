@@ -22,6 +22,18 @@ class Availability:
 
 
 @dataclass
+class ProducerOutput:
+    """Independent emission payloads composed by the CLI after proofing."""
+
+    catalogue: dict = field(default_factory=dict)
+    signals: list = field(default_factory=list)
+    aggregates: list = field(default_factory=list)
+    observations: dict = field(default_factory=dict)
+    receipts: list = field(default_factory=list)
+    key_states: dict = field(default_factory=dict)
+
+
+@dataclass
 class Outcome:
     check: str
     engine: str
@@ -36,6 +48,8 @@ class Outcome:
     duration_ms: int = 0
     meta: dict = field(default_factory=dict)
     dropped: dict = field(default_factory=dict)  # invariant drops by reason
+
+    emissions: ProducerOutput = field(default_factory=ProducerOutput)
 
     @property
     def coverage(self) -> float | None:
@@ -130,6 +144,7 @@ def execute(engine: Engine, docs, ctx) -> Outcome:
     ) as exc:  # an engine crash is a check failure, never a crash of the run
         out.status, out.reason = "failed", f"{type(exc).__name__}: {exc}"
         out.findings = []
+        out.emissions = ProducerOutput()
     by_path = {d.path: d for d in docs}
     kept = []
     for f in out.findings:
@@ -143,7 +158,9 @@ def execute(engine: Engine, docs, ctx) -> Outcome:
         ):
             out.dropped["unanchored"] = out.dropped.get("unanchored", 0) + 1
             continue
-        if not (d.sel_start <= f.offset <= d.sel_end):
+        if not (d.sel_start <= f.offset <= d.sel_end) or (
+            "document_maps" in ctx and f.offset + f.length > d.sel_end
+        ):
             out.dropped["outside-selection"] = (
                 out.dropped.get("outside-selection", 0) + 1
             )

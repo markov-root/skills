@@ -76,8 +76,8 @@ def _section_span(tm: textmap.TextMap, heading: str) -> tuple[int, int]:
     starts = tm.line_starts()
     hits = []
     for i, ln in enumerate(lines):
-        m = re.match(r"^ {0,3}(#{1,6})[ \t]+(.*?)[ \t#]*$", ln)
-        if m:
+        m = re.match(r"^ {0,3}(#{1,6})[ \t]+(.*?)[ \t#]*$", ln.rstrip("\r"))
+        if m and not tm.overlaps_hidden(starts[i] + m.start(1), starts[i] + m.end(1)):
             title = re.sub(r"[*_`]", "", m.group(2)).strip().lower()
             hits.append((i, len(m.group(1)), title))
     exact = [h for h in hits if h[2] == want]
@@ -150,7 +150,14 @@ def resolve(
     if text is not None and paths:
         raise CliError(USAGE, "give either --text or input paths, not both", "usage")
     if text is not None or (not paths and not sys.stdin.isatty()) or paths == ["-"]:
-        chunk = text if text is not None else sys.stdin.read()
+        try:
+            if text is not None:
+                chunk = text
+            else:
+                binary = getattr(sys.stdin, "buffer", None)
+                chunk = binary.read().decode("utf-8") if binary is not None else sys.stdin.read()
+        except UnicodeDecodeError as exc:
+            raise CliError(USAGE, f"stdin is not UTF-8 text ({exc})", "not-utf8") from exc
         path, line_offset, src = (
             "<text>" if text is not None else "<stdin>",
             0,
@@ -159,7 +166,7 @@ def resolve(
         fmt = fmt_override or "md"
         if origin:
             m = re.match(r"^(.*):(\d+)$", origin)
-            if not m:
+            if not m or int(m.group(2)) < 1:
                 raise CliError(USAGE, "--origin must be FILE:LINE", "usage")
             path, line_offset = m.group(1), int(m.group(2)) - 1
             fmt = fmt_override or textmap.detect_format(path)
@@ -208,9 +215,9 @@ def resolve(
                     raise CliError(USAGE, "--section needs a Markdown input", "usage")
                 s2, e2 = _section_span(tm, section)
                 s, e = max(s, s2), min(e, e2)
-                selector = (
-                    selector + "; " if selector else ""
-                ) + f"section {section!r}"
+                if s > e:
+                    raise CliError(USAGE, f"{path}: line range and section do not overlap", "empty-selection")
+                selector = (selector + "; " if selector else "") + f"section {section!r}"
             docs.append(
                 Document(
                     path,

@@ -1,0 +1,256 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.writing.invalid/emissions/v1/stream.schema.json",
+  "title": "One writing emissions JSONL physical line",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "record": {"const": "header"},
+        "seq": {"const": 0},
+        "schema_version": {"$ref": "common.schema.json#/$defs/version"},
+        "run_id": {"$ref": "common.schema.json#/$defs/id"},
+        "profile": {"$ref": "common.schema.json#/$defs/id"},
+        "completeness": {"enum": ["complete", "partial"]},
+        "selection": {"$ref": "common.schema.json#/$defs/selection"}
+      },
+      "required": ["record", "seq", "schema_version", "run_id", "profile", "completeness"]
+    },
+    {
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {
+            "record": {"const": "document"},
+            "seq": {"type": "integer", "minimum": 1},
+            "paragraph_order": {
+              "type": "array",
+              "items": {"$ref": "emissions.schema.json#/$defs/paragraph_order_row"}
+            }
+          },
+          "required": ["record", "seq"]
+        },
+        {"$ref": "document-map.schema.json#/$defs/document_fields"},
+        {
+          "not": {
+            "anyOf": [
+              {"required": ["sections"]},
+              {"required": ["paragraphs"]},
+              {"required": ["sentences"]}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {
+            "record": {"const": "section"},
+            "seq": {"type": "integer", "minimum": 1},
+            "document_id": {"$ref": "common.schema.json#/$defs/id"}
+          },
+          "required": ["record", "seq", "document_id"]
+        },
+        {"$ref": "document-map.schema.json#/$defs/section"}
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {
+            "record": {"const": "paragraph"},
+            "seq": {"type": "integer", "minimum": 1},
+            "document_id": {"$ref": "common.schema.json#/$defs/id"}
+          },
+          "required": ["record", "seq", "document_id"]
+        },
+        {"$ref": "document-map.schema.json#/$defs/paragraph"}
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {
+            "record": {"const": "sentence"},
+            "seq": {"type": "integer", "minimum": 1},
+            "document_id": {"$ref": "common.schema.json#/$defs/id"}
+          },
+          "required": ["record", "seq", "document_id"]
+        },
+        {"$ref": "document-map.schema.json#/$defs/sentence"}
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {"record": {"const": "catalogue"}, "seq": {"type": "integer", "minimum": 1}},
+          "required": ["record", "seq"]
+        },
+        {"$ref": "emissions.schema.json#/$defs/catalogue_entry"}
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {"record": {"const": "signal"}, "seq": {"type": "integer", "minimum": 1}},
+          "required": ["record", "seq"]
+        },
+        {"$ref": "emissions.schema.json#/$defs/signal"}
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {"record": {"const": "aggregate"}, "seq": {"type": "integer", "minimum": 1}},
+          "required": ["record", "seq"]
+        },
+        {"$ref": "emissions.schema.json#/$defs/aggregate"}
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {"record": {"const": "provenance"}, "seq": {"type": "integer", "minimum": 1}},
+          "required": ["record", "seq"]
+        },
+        {"$ref": "emissions.schema.json#/$defs/provenance"}
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {"record": {"const": "finding"}, "seq": {"type": "integer", "minimum": 1}},
+          "required": ["record", "seq"]
+        },
+        {"$ref": "finding.schema.json"},
+        {"not": {"required": ["emission"]}},
+        {
+          "if": {
+            "anyOf": [
+              {"required": ["key"]},
+              {"required": ["unit_id"]},
+              {"required": ["gate"]},
+              {"required": ["signal_ids"]}
+            ]
+          },
+          "then": {"$ref": "finding.schema.json#/$defs/emission_metadata"}
+        }
+      ]
+    },
+    {
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {"record": {"const": "observation"}, "seq": {"type": "integer", "minimum": 1}},
+          "required": ["record", "seq"]
+        },
+        {
+          "oneOf": [
+            {
+              "allOf": [
+                {
+                  "type": "object",
+                  "properties": {"domain": {"const": "pangram"}},
+                  "required": ["domain"]
+                },
+                {"$ref": "emissions.schema.json#/$defs/pangram"}
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "type": "object",
+                  "properties": {"domain": {"const": "citations"}},
+                  "required": ["domain"]
+                },
+                {"$ref": "emissions.schema.json#/$defs/citations"}
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "type": "object",
+                  "properties": {"domain": {"const": "language"}},
+                  "required": ["domain"]
+                },
+                {"$ref": "emissions.schema.json#/$defs/language"}
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "type": "object",
+                  "properties": {"domain": {"const": "reading_map"}},
+                  "required": ["domain"]
+                },
+                {"$ref": "emissions.schema.json#/$defs/reading_map"}
+              ]
+            },
+            {
+              "allOf": [
+                {
+                  "type": "object",
+                  "properties": {"domain": {"const": "engagement"}},
+                  "required": ["domain"]
+                },
+                {"$ref": "emissions.schema.json#/$defs/engagement"}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "record": {"const": "footer"},
+        "seq": {"type": "integer", "minimum": 1},
+        "counts": {
+          "type": "object",
+          "properties": {
+            "header": {"type": "integer", "minimum": 0},
+            "document": {"type": "integer", "minimum": 0},
+            "section": {"type": "integer", "minimum": 0},
+            "paragraph": {"type": "integer", "minimum": 0},
+            "sentence": {"type": "integer", "minimum": 0},
+            "catalogue": {"type": "integer", "minimum": 0},
+            "signal": {"type": "integer", "minimum": 0},
+            "finding": {"type": "integer", "minimum": 0},
+            "aggregate": {"type": "integer", "minimum": 0},
+            "observation": {"type": "integer", "minimum": 0},
+            "provenance": {"type": "integer", "minimum": 0},
+            "footer": {"type": "integer", "minimum": 0}
+          },
+          "required": [
+            "header",
+            "document",
+            "section",
+            "paragraph",
+            "sentence",
+            "catalogue",
+            "signal",
+            "finding",
+            "aggregate",
+            "observation",
+            "provenance",
+            "footer"
+          ]
+        },
+        "signals_omitted_by_verdict": {"$ref": "common.schema.json#/$defs/omitted_signals"},
+        "sha256": {"$ref": "common.schema.json#/$defs/sha256"},
+        "envelope": {"$ref": "envelope.schema.json#/$defs/record_control"}
+      },
+      "required": ["record", "seq", "counts", "sha256", "envelope"]
+    }
+  ],
+  "description": "Exactly one typed JSON object per line. Footer counts include header and footer. SHA-256 covers all UTF-8 lines with LF before the footer."
+}

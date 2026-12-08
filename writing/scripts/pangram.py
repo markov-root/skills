@@ -426,6 +426,8 @@ def read_records(root: pathlib.Path) -> list[dict]:
             row = json.loads(line)
         except json.JSONDecodeError:
             continue
+        if not isinstance(row, dict):
+            continue
         (labels if row.get("type") == "label" else records).append(row)
     by_id = {r.get("id"): r for r in records}
     for lab in labels:
@@ -446,6 +448,39 @@ def load_response(root: pathlib.Path, record: dict) -> dict | None:
         return json.loads((root / "responses" / name).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
+
+
+def read_cached_detection(root: pathlib.Path, text: str, model: str) -> tuple[dict, dict] | None:
+    """Read an exact request's cache without credentials, writes, or a paid fallback."""
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    name = f"{digest}-{model}.json"
+    if pathlib.Path(name).name != name or "\\" in name:
+        raise ValueError("invalid Pangram cache model")
+    response_path = root / "responses" / name
+    try:
+        response = json.loads(response_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        raise ValueError("Pangram cache response is unreadable") from exc
+    if not isinstance(response, dict) or not isinstance(response.get("windows"), list):
+        raise ValueError("Pangram cache response has no window list")
+    text_path = root / "texts" / f"{digest}.txt"
+    try:
+        stored_text = text_path.read_bytes()
+    except FileNotFoundError:
+        stored_text = None
+    except OSError as exc:
+        raise ValueError("Pangram cache request is unreadable") from exc
+    if stored_text is not None and hashlib.sha256(stored_text).hexdigest() != digest:
+        raise ValueError("Pangram cache request does not match its digest")
+    record = next(
+        (row for row in reversed(read_records(root))
+         if row.get("text_sha256") == digest and row.get("model_requested") == model
+         and row.get("response_file") == name),
+        {},
+    )
+    return response, record
 
 
 def record_flagged(rec: dict) -> float | None:

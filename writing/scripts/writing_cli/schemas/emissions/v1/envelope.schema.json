@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.writing.invalid/emissions/v1/envelope.schema.json",
+  "title": "Writing envelope v1 with the emissions profile",
+  "$defs": {
+    "base": {
+      "type": "object",
+      "properties": {
+        "cli": {"const": "writing"},
+        "envelope_version": {"const": 1},
+        "contract_version": {"const": 1},
+        "command": {"enum": ["check", "emissions"]},
+        "ok": {"type": "boolean"},
+        "exit_code": {"type": "integer", "minimum": 0},
+        "status": {"type": "string"},
+        "data": {"type": "object"},
+        "diagnostics": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/diagnostic"}},
+        "effect": {"$ref": "common.schema.json#/$defs/effect"},
+        "next": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/next"}},
+        "meta": {
+          "type": "object",
+          "properties": {
+            "version": {"type": "string"},
+            "duration_ms": {"type": "integer", "minimum": 0},
+            "run_id": {"$ref": "common.schema.json#/$defs/id"}
+          },
+          "required": ["version", "duration_ms"]
+        }
+      },
+      "required": [
+        "cli",
+        "envelope_version",
+        "contract_version",
+        "command",
+        "ok",
+        "exit_code",
+        "status",
+        "data",
+        "diagnostics",
+        "effect",
+        "next",
+        "meta"
+      ]
+    },
+    "record_control": {
+      "allOf": [
+        {"$ref": "envelope.schema.json#/$defs/base"},
+        {
+          "type": "object",
+          "properties": {
+            "data": {
+              "type": "object",
+              "properties": {
+                "run_id": {"$ref": "common.schema.json#/$defs/id"},
+                "language": {"type": "object"},
+                "inputs": {"type": "array", "items": {"type": "object"}},
+                "checks": {"type": "array", "items": {"type": "object"}},
+                "summary": {"type": "object"},
+                "truncated": {"const": false}
+              },
+              "required": []
+            }
+          },
+          "required": ["data"]
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {"$ref": "envelope.schema.json#/$defs/base"},
+    {
+      "if": {"properties": {"exit_code": {"enum": [0, 10, 12]}}},
+      "then": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "run_id": {"$ref": "common.schema.json#/$defs/id"},
+              "language": {"type": "object"},
+              "inputs": {"type": "array", "items": {"type": "object"}},
+              "checks": {"type": "array", "items": {"type": "object"}},
+              "summary": {"type": "object"},
+              "findings": {"type": "array", "items": {"$ref": "finding.schema.json"}},
+              "truncated": {"const": false},
+              "emissions": {"$ref": "emissions.schema.json"}
+            },
+            "required": [
+              "run_id",
+              "language",
+              "inputs",
+              "checks",
+              "summary",
+              "findings",
+              "truncated",
+              "emissions"
+            ]
+          }
+        },
+        "required": ["data"]
+      }
+    }
+  ]
+}

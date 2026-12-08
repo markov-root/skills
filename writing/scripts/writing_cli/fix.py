@@ -351,6 +351,12 @@ def run(args, ctx) -> Result:
             (i.get("abspath") for i in record["inputs"] if i.get("abspath")), None
         )
         ctx["cfg"] = cfgmod.load(ctx.get("config"), first)
+        # recheck with the language the run was checked in, not a re-detection
+        lang = (record.get("language") or {}).get("language")
+        if lang:
+            ctx["cfg"].with_language(lang)
+        elif ctx["cfg"].get("language") == "auto":
+            ctx["cfg"].with_language("en-US")  # runs older than 0.17.0
     ids = list(args.ids or []) + [
         i for grp in (args.ids_flag or []) for i in grp.split(",")
     ]
