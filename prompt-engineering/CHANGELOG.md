@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 — 2026-11-22
+
+- Route animation and video requests to `visuals`; the `animate` and `openrouter-video` skills are retired.
+
 ## 0.2.0 — 2026-08-14
 
 - Add a `prompt_security` route and `knowledge/prompt-security.md` module (task 0016): trusted-vs-untrusted

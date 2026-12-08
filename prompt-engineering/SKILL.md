@@ -16,7 +16,7 @@ license: Apache-2.0
 compatibility: Requires Python 3.10+; agents-link additionally requires a POSIX shell.
 metadata:
   author: markov-root
-  version: "0.2.0"
+  version: "0.2.1"
 ---
 
 # prompt-engineering — write the prompt like an engineer, not a wordsmith
@@ -93,8 +93,8 @@ that concern. A capability delegation ends this skill's routing—do not duplica
 | `technique_selection`      | Few-shot/CoT/tool/reasoning-technique choice                                         | `knowledge/techniques.md`, `knowledge/model-era.md`                           | `knowledge/anti-patterns.md`                                    |
 | `general_prompt`           | Author, diagnose, or substantially revise another LLM-facing prompt                  | `knowledge/structure.md`, `knowledge/checklist.md`                            | technique/model/anti-pattern modules as needed                  |
 | `delegate_image`           | Generate or edit an image                                                            | —                                                                             | Use `image-generation`; stop here                               |
-| `delegate_animate`         | Turn a still into a finished loop                                                    | —                                                                             | Use `animate`; stop here                                        |
-| `delegate_video`           | Raw/custom text-to-video or image-to-video                                           | —                                                                             | Use `openrouter-video`; stop here                               |
+| `delegate_animate`         | Turn a still into a finished loop                                                    | —                                                                             | Use `visuals` (`image --animate`, planned: task 0031); stop here                                        |
+| `delegate_video`           | Raw/custom text-to-video or image-to-video                                           | —                                                                             | Use `visuals` (`video`, planned: task 0031); stop here                               |
 
 The machine-readable route contract is `knowledge/routes.json`; the focused-module convention is in
 `knowledge/domains.md`.
