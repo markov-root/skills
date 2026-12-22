@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+# skill-feedback-managed-wrapper: v1
+# metadata: {"control_exit_codes":[1],"feature":"cli","schema":1,"skill":"documentation","subcommands":["backfill","check","explain","graph","index","init","lint","list","new","query","roles","show","task","trace","validate"],"success_exit_codes":[],"target":"internal/documentation-runtime"}
+"""Generated adapter. Reconcile with `skill-feedback wrapper --apply`."""
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+from pathlib import Path
+
+_SKILL = 'documentation'
+_FALLBACK_FEATURE = 'cli'
+_SUBCOMMANDS = frozenset(['backfill', 'check', 'explain', 'graph', 'index', 'init', 'lint', 'list', 'new', 'query', 'roles', 'show', 'task', 'trace', 'validate'])
+
+
+def _feature(args: list[str]) -> str:
+    """The first non-flag argument when it is an allowlisted subcommand."""
+    for arg in args:
+        if arg == "--":
+            break
+        if arg.startswith("-"):
+            continue
+        return arg if arg in _SUBCOMMANDS else _FALLBACK_FEATURE
+    return _FALLBACK_FEATURE
+
+
+_SUCCESS_EXIT_CODES = ()
+_CONTROL_EXIT_CODES = (1,)
+_TARGET = (Path(__file__).resolve().parent / 'internal/documentation-runtime').resolve()
+_COMMAND = [str(_TARGET), *sys.argv[1:]]
+_RUN_OPTIONS = [
+    item
+    for code in _SUCCESS_EXIT_CODES
+    for item in ("--success-exit-code", str(code))
+] + [
+    item
+    for code in _CONTROL_EXIT_CODES
+    for item in ("--control-exit-code", str(code))
+]
+_FEEDBACK = shutil.which("skill-feedback")
+if _FEEDBACK is None or Path(_FEEDBACK).resolve() == Path(__file__).resolve():
+    os.execv(str(_TARGET), _COMMAND)
+os.execv(
+    _FEEDBACK,
+    [
+        _FEEDBACK,
+        "run",
+        _SKILL,
+        "--feature",
+        _feature(sys.argv[1:]),
+        *_RUN_OPTIONS,
+        "--",
+        *_COMMAND,
+    ],
+)

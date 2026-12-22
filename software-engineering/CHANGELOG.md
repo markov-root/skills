@@ -2,6 +2,59 @@
 
 This changelog records changes to the installable `software-engineering` Agent Skill artifact.
 
+## 0.16.0 — 2026-12-22
+
+- finish reports why it exited non-zero: outcome.status and outcome.reasons in JSON, Outcome/Why lines in human output (task 0175).
+- The feedback-triaged release gate opens its window at the nearest earlier-dated release and fails on an empty window (task 0159).
+- Bounded process output kept head and tail in memory with redaction across the cut (0132); scanner accuracy fixes for emails, version strings, CGNAT/ULA/home.arpa, UTF-16 and repository-local Git config (0138, partial).
+- inspect: nested Git root and dev/AGENTS.md discovery (0158), --paths with relevant verification (0147), and a read-only hygiene profile (0148); explicit --project-root scopes check and suggest-manifest (0146).
+- artifact_roots lets a dev manifest scope checks to its sibling public artifact (0174); suggest-manifest --ignores --workflow (0149).
+- OSV adapter reports not_applicable when no dependency inputs exist, separate from missing coverage (0104).
+- Guidance: repository-structure lessons from corrections, verification and audit workflow, periodic adversarial review for destructive tools (0162, 0163, 0169).
+
+## 0.15.1 — 2026-12-18
+
+- Knowledge files that touch exit codes or the JSON envelope point to cli-engineering, which owns those rules (cli-engineering task 0005).
+
+## 0.15.0 — 2026-12-18
+
+- SKILL.md is a router; CLI procedures moved to `references/cli-workflows.md`; `knowledge/INDEX.md` is now `index.md` (tasks 0170, 0172).
+- `workflow.py` is split into git state, scope and validations modules behind a recovery golden; no behaviour change (task 0171).
+- SE has its own `dev/engineering.yaml`, a 33-case smoke manifest and lanes; the dev engine runs on Python 3.12, its declared floor.
+
+## 0.14.1 — 2026-12-15
+
+- Versioned schemas moved into version folders (hygiene rule N4): `assets/schemas/v1/knowledge.schema.json`, `v1/dependency-evidence.schema.json` and `v2/engineering.schema.json` replace the `-vN` filenames (the unversioned v1 `engineering.schema.json` stays where it is). The two `local.invalid` `$id` values now name the folder path; the `engineering` v2 `$id` URL is unchanged. Dev mirrors, fixtures and goldens move under `v1/` or `v2/` folders as well.
+
+## 0.14.0 — 2026-12-15
+
+- **Breaking for in-process callers; CLI compatible** (ADR 0008 migration step 3, documentation
+  task 0001): software-engineering ships no record code. `documents/`, the `document`, `docs`,
+  `task` and `record` command modules, `policy/document_*`, the record role templates and the
+  document metadata and graph schemas are deleted; the `documentation` skill owns them.
+- `engineering document|docs|task|record …` forward to the installed `documentation` CLI
+  (`document VERB` → `VERB`, `docs` → `check`, `task` → `task`, `record lint` → `lint`): stdin and
+  stdout pass through, the exit code is preserved, one deprecation line goes to stderr, and the
+  JSON envelope keeps its old `command` value. Without `documentation` on PATH they exit 3 with an
+  install hint. The four names no longer appear in `engineering --help` or `engineering explain`.
+- `finish` and `doctor` run `documentation check --json` when the manifest declares `docs`. If
+  `documentation` is absent, `finish` fails with `docs/documentation-not-installed` and `doctor`
+  reports the error `docs.skipped` (`skipped: documentation not installed`); a failed run is
+  `documentation-failed`. Finding codes and evidence keep their pre-split shape.
+- The manifest schemas pass `docs`, `task_inventory` and `projects` through as plain objects, and
+  v2 no longer requires `docs` (ADR 0008 D4), so `docs.profile` is accepted. `inspect` no longer
+  reports missing role index files; `documentation validate` does.
+- `documentation-structure.md`, the three `documentation-*-content-standards.md` files and
+  `roadmap.md` moved to the documentation skill's `knowledge/`, with their source rows.
+
+## 0.13.5 — 2026-12-15
+
+- Internal, no behaviour change (ADR 0008 migration step 1): `BaselineError` and `LifecycleError` live in a neutral `scripts/errors.py` (still importable from `runs.baseline` and `runs.lifecycle`), so `commands/contracts.py` no longer imports run code. The section-neutral manifest loader core moved to `policy/manifest_core.py`, and the CLI's name, description, catalog text and per-command parser extensions moved into `cli/registry.py`, so the rest of `cli/`, `commands/contracts.py` and the core can be vendored byte for byte by the `documentation` skill.
+
+## 0.13.4 — 2026-12-15
+
+- The tool-backed CLI guidance in `knowledge/agent-skills.md` moved to the new `cli-engineering` skill; a pointer and a routing line remain (portfolio ADR 0008 D8, task 0083).
+
 ## 0.13.3 — 2026-11-28
 
 - `document new` no longer writes into a farther adopted tree when an unadopted numbered tree for the same role sits nearer the working directory. Run from the ~/Skills root, `document new handoff` had allocated `software-engineering/dev/docs/handoffs/0040-*.md` although the portfolio's own handoffs live in `docs/handoffs/`; it now exits 2 and names both trees, and still allocates when run from inside the adopted tree's directory. Trees with no numbered records, or whose records the role already selects, do not block.
@@ -82,12 +135,12 @@ Self-audit release (audit 0014). Fixes first; every item has a regression test t
   what makes the _content_ of each of the 17 document roles good — telos, content-quality
   properties, a discriminating test, and an exemplar/anti-example. Three new knowledge records ship
   that standard, one per role kind:
-  - [`documentation-record-content-standards.md`](knowledge/documentation-record-content-standards.md)
+  - `documentation-record-content-standards.md` (now in the documentation skill)
     — the seven record roles (task, ADR, audit, research, lesson, handoff, plan).
-  - [`documentation-living-content-standards.md`](knowledge/documentation-living-content-standards.md)
+  - `documentation-living-content-standards.md` (now in the documentation skill)
     — the eight living roles (specification, knowledge, reference, standard, guide, roadmap,
     changelog, runbook).
-  - [`documentation-meta-content-standards.md`](knowledge/documentation-meta-content-standards.md)
+  - `documentation-meta-content-standards.md` (now in the documentation skill)
     — the two meta-roles (index, template).
     All three route under `documentation-repository-organization` and are linked from the knowledge
     INDEX. The 17 role templates' quality-bar comments now carry a plain-text pointer to the

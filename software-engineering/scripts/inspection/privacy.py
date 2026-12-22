@@ -5,20 +5,20 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from pathlib import Path, PurePosixPath
 
-from ..execution import run_process
+from ..execution import HARDENED_GIT, run_process
 from .models import (
-    EMAIL_RE,
     HIGH_RISK_NAMES,
     HIGH_RISK_SUFFIXES,
     HOME_PATH_RE,
     INTERNAL_HOST_RE,
     MEDIA_SUFFIXES,
-    PRIVATE_IPV4_RE,
     ActiveFinding,
     InspectionLayer,
+    email_candidates,
     finding_status,
     fingerprint,
     privacy_finding,
+    private_address_matches,
     reportable_path,
     safe_path,
 )
@@ -53,7 +53,7 @@ def _list_candidate_files(root: Path, git_available: bool) -> tuple[list[str], b
     if git_available:
         result = run_process(
             (
-                "git",
+                *HARDENED_GIT,
                 "-C",
                 str(root),
                 "ls-files",
@@ -100,16 +100,26 @@ def _email_allowed(value: str, target: str) -> bool:
 
 
 def _privacy_matches(text: str, *, target: str) -> Iterable[tuple[str, str, str]]:
-    for match in EMAIL_RE.finditer(text):
-        value = match.group(1)
+    for value in email_candidates(text):
         if not _email_allowed(value, target):
             yield "privacy.email", "email-address candidate", value
-    for match in PRIVATE_IPV4_RE.finditer(text):
-        yield "privacy.private-network", "private-network address candidate", match.group(0)
+    for value in private_address_matches(text):
+        yield "privacy.private-network", "private-network address candidate", value
     for match in INTERNAL_HOST_RE.finditer(text):
         yield "privacy.internal-host", "internal-hostname candidate", match.group(0)
     for match in HOME_PATH_RE.finditer(text):
         yield "privacy.home-path", "user-home path candidate", match.group(0)
+
+
+def decode_text(content: bytes) -> str | None:
+    """Text of a file, honouring a UTF-16 or UTF-32 byte-order mark; None for binary content."""
+    if content.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+        return content.decode("utf-32", "replace")
+    if content.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return content.decode("utf-16", "replace")
+    if b"\0" in content:
+        return None
+    return content.decode("utf-8", "replace")
 
 
 def current_privacy_findings(
@@ -188,9 +198,9 @@ def current_privacy_findings(
             content = path.read_bytes()
         except OSError:
             continue
-        if b"\0" in content:
+        text = decode_text(content)
+        if text is None:
             continue
-        text = content.decode("utf-8", "replace")
         for line_number, line in enumerate(text.splitlines(), 1):
             for finding_id, message, value in _privacy_matches(line, target=target):
                 findings.append(
@@ -213,7 +223,7 @@ def current_privacy_findings(
 def git_identity_findings(root: Path, *, target: str) -> tuple[list[ActiveFinding], bool, str]:
     findings: list[ActiveFinding] = []
     configured = run_process(
-        ("git", "-C", str(root), "config", "--local", "--get", "user.email"),
+        (*HARDENED_GIT, "-C", str(root), "config", "--local", "--get", "user.email"),
         root=root,
         timeout_seconds=10,
         max_output_bytes=500,
@@ -232,7 +242,7 @@ def git_identity_findings(root: Path, *, target: str) -> tuple[list[ActiveFindin
                 )
             )
     data, truncated, returncode, reason = _stdout(
-        ("git", "-C", str(root), "log", "--all", "--format=%ae%x00%ce%x00%an%x00%cn%x00"),
+        (*HARDENED_GIT, "-C", str(root), "log", "--all", "--format=%ae%x00%ce%x00%an%x00%cn%x00"),
         root=root,
         byte_limit=MAX_IDENTITY_BYTES,
         timeout=30,
@@ -296,7 +306,7 @@ def _redacted_excerpt(line: str, *, target: str, limit: int = 160) -> str:
 def history_privacy_findings(root: Path, *, target: str) -> tuple[list[ActiveFinding], bool, str]:
     data, truncated, returncode, reason = _stdout(
         (
-            "git",
+            *HARDENED_GIT,
             "-C",
             str(root),
             "log",
@@ -363,7 +373,7 @@ def history_privacy_findings(root: Path, *, target: str) -> tuple[list[ActiveFin
 def _commit_message_findings(root: Path, *, target: str) -> tuple[list[ActiveFinding], bool, str]:
     """Scan commit message bodies with the content detectors; values stay redacted."""
     data, truncated, returncode, reason = _stdout(
-        ("git", "-C", str(root), "log", "--all", "--format=%H%x00%B%x00"),
+        (*HARDENED_GIT, "-C", str(root), "log", "--all", "--format=%H%x00%B%x00"),
         root=root,
         byte_limit=MAX_HISTORY_BYTES,
         timeout=TOOL_TIMEOUT_SECONDS,
@@ -467,7 +477,7 @@ def _root_owns_git_history(root: Path) -> bool:
     if not is_git_work_tree(root):
         return False
     result = run_process(
-        ("git", "-C", str(root), "rev-parse", "--show-toplevel"),
+        (*HARDENED_GIT, "-C", str(root), "rev-parse", "--show-toplevel"),
         root=root,
         timeout_seconds=10,
         max_output_bytes=16_384,

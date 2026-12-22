@@ -308,6 +308,9 @@ set by the genuine RPO/RTO requirement, not by a default preference for more cop
   silent partial writes; atomic write-then-rename and a clear "what to do next" are the substance.
 - Idempotent re-runs matter here too; a tool that corrupts on the second run is unreliable even
   though it "completed" the first time.
+- For an agent-facing CLI, the exit-code table (including control states) and the `--json`
+  envelope are owned by the `cli-engineering` skill: its `knowledge/exit-codes.md` and
+  `knowledge/json-envelope.md`.
 
 ### Service
 

@@ -235,6 +235,12 @@ suite, versioned recording, or controlled live system when compatibility risk wa
 Record fixture provenance and scenario-relevant differences. Treat test data as governed data:
 classification, access, privacy, retention, and disposal still apply.
 
+**A baseline compares like with like.** Before comparing a before and after run, record the
+environment both ran in (dependency lock, fixture set, interpreter or runtime, relevant
+configuration) and confirm it matches. The same command run against different dependencies or
+fixtures produces a false equivalence, as one adopter reported (skill-feedback note
+`fb-20260903T014938720390Z-13d057c5`); a mismatch makes the comparison inconclusive, not a pass.
+
 ---
 
 ## Flakes, Randomness, and Statistical Behavior
@@ -327,6 +333,12 @@ Stop for the current decision when:
 
 Do not stop merely because coverage reached a number, every function has a test, snapshots were
 updated, CI is green, or no sampled input failed.
+
+**Re-run the real affected flow.** Passing the adopted checks is separate evidence from re-running
+the real inputs through the changed path. When a change alters what a running service or tool
+produces, re-run representative real inputs against it and diff the output against the prior run:
+in one reported case 421 passing unit tests missed a live output-shape regression that only that
+diff caught (skill-feedback note `fb-20260815T112058969961Z-c7c7b2ea`).
 
 **Application evidence, not invocation evidence.** When a routed practice is applied, its evidence
 is the artifact the practice produces for this change — a negative test on a relevant failure path,

@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "commands": {
+    "documentation": {
+      "runner": "exec",
+      "path": "scripts/documentation"
+    }
+  }
+}

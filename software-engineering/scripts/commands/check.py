@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import asdict
+from pathlib import Path
 
 from ..project.classifier import git_changes
 from ..project.context import load_adopted_project
@@ -33,14 +34,35 @@ def _exit_for(results) -> int:
     return EXIT_OK
 
 
+def _project_relative(paths: list[str], root: Path, git_root: Path | None) -> list[str]:
+    """Git reports paths from the repository root; keep those under a nested project root."""
+    if git_root is None or git_root.resolve() == root.resolve():
+        return paths
+    try:
+        prefix = root.resolve().relative_to(git_root.resolve()).as_posix() + "/"
+    except ValueError:
+        return paths
+    return [path[len(prefix) :] for path in paths if path.startswith(prefix)]
+
+
 def handle(args: argparse.Namespace) -> CommandResult:
-    adopted = load_adopted_project(args.project_root)
+    adopted = load_adopted_project(
+        args.project_root, explicit=getattr(args, "project_root_explicit", False)
+    )
     root, manifest = adopted.root, adopted.manifest
+    manifest_path = str(adopted.discovery.manifest)
     if args.selector == "affected":
         try:
-            changed = [item.path for item in git_changes(root)]
+            changed = _project_relative(
+                [item.path for item in git_changes(root)], root, adopted.discovery.git_root
+            )
         except RuntimeError as exc:
-            return CommandResult("unavailable", root, {"reason": str(exc)}, EXIT_UNAVAILABLE)
+            return CommandResult(
+                "unavailable",
+                root,
+                {"reason": str(exc), "manifest": manifest_path},
+                EXIT_UNAVAILABLE,
+            )
         selections = select_affected(
             changed,
             {name: check.applies_to for name, check in manifest.checks.items()},
@@ -59,6 +81,7 @@ def handle(args: argparse.Namespace) -> CommandResult:
         status,
         root,
         {
+            "manifest": manifest_path,
             "selector": args.selector,
             "selection": [asdict(item) for item in selections],
             "results": [result.to_dict() for result in results],

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import argparse
+from collections.abc import Sequence
+
 from ..commands import (
     check,
     classify,
-    docs,
     doctor,
-    document,
     explain,
     finish,
     fitness,
@@ -17,10 +18,8 @@ from ..commands import (
     install_hooks,
     instructions,
     knowledge,
-    record,
     start,
     suggest_manifest,
-    task,
 )
 from ..commands.contracts import (
     ACTIVE_SCAN,
@@ -29,8 +28,46 @@ from ..commands.contracts import (
     CommandSpec,
     Explanation,
 )
+from ..forwarding import forward
+
+# CLI identity. Everything else in cli/ is shared byte for byte with every skill that vendors
+# this package (ADR 0008 D5), so per-CLI names and parser extensions live only here.
+PROG = "engineering"
+DESCRIPTION = "Deterministic software-engineering policy enforcement."
+CATALOG_TITLE = "Engineering capability catalog"
+CATALOG_INTRO = (
+    "Coding ability is not the capability boundary. These controls make work "
+    "repository-aware, repeatable, and evidence-bound."
+)
+PROJECT_ROOT_HELP = (
+    "the project directory; most commands discover an ancestor, but start/finish "
+    "require the exact adopted root (the directory containing engineering.yaml)"
+)
+
+
+def release_version() -> str:
+    # Lazy to keep importing the parser independent from the executable entry point.
+    from ..engineering import _skill_version
+
+    return _skill_version()
+
+
+def configure_command(name: str, command: argparse.ArgumentParser) -> None:
+    """Add per-CLI options after the shared common options. Software-engineering adds none."""
+
+
+def forward_command(argv: Sequence[str] | None) -> int | None:
+    """Forward the retired record commands to `documentation` (ADR 0008 D3)."""
+    return forward(argv)
+
+
+def envelope_command(name: str) -> str:
+    """The envelope `command` value for a parsed command; software-engineering uses the name."""
+    return name
+
 
 ACTIVE_INSPECTION_PROFILES = inspect.ACTIVE_PROFILES
+REPORT_INSPECTION_PROFILES = (inspect.HYGIENE_PROFILE,)
 ADAPTER_KINDS = ("semantic-reviewer",)
 MAX_EXPLANATIONS = 100
 
@@ -47,12 +84,8 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
     check.SPEC,
     fitness.SPEC,
     generated.SPEC,
-    docs.SPEC,
-    document.SPEC,
-    task.SPEC,
     knowledge.SPEC,
     explain.SPEC,
-    record.SPEC,
 )
 COMMANDS = tuple(spec.name for spec in COMMAND_SPECS)
 COMMAND_BY_NAME = {spec.name: spec for spec in COMMAND_SPECS}
@@ -71,7 +104,7 @@ def _mode(
     evidence: tuple[str, ...] = ("versioned JSON status with explicit scope",),
     limitations: tuple[str, ...] = ("the explanation does not prove the capability ran",),
     next_commands: tuple[str, ...] = ("engineering explain",),
-    references: tuple[str, ...] = ("docs/CONTRACT.md",),
+    references: tuple[str, ...] = ("docs/context/contract.md",),
 ) -> Explanation:
     return Explanation(
         identifier,
@@ -138,6 +171,34 @@ PROFILE_EXPLANATIONS = (
             ),
         )
         for name in ACTIVE_INSPECTION_PROFILES
+    ),
+    _mode(
+        "profile.inspect.hygiene",
+        "profile",
+        "Repository hygiene report",
+        (
+            "List merged branches, stale or missing worktrees, cruft inside shipped artifact "
+            "folders, tracked files a language-default ignore would exclude, and optionally "
+            "agent scratch, each with the exact command to remove it; never deletes."
+        ),
+        (
+            "finishing a run or release that left branches, worktrees or caches behind",
+            "deciding what scratch under /tmp or $HOME is safe to remove",
+        ),
+        ("system-wide reclaim such as docker or journal pruning", "deleting anything"),
+        prerequisites=("a Git work tree; /proc for open-file detection (else every item is kept)",),
+        evidence=(
+            "per-item path, removal command, and keep reason (newer than 7 days or held open)",
+            "`git worktree prune --dry-run` output",
+        ),
+        limitations=(
+            "commands are suggestions to review; the report never runs them",
+            "open-file detection sees only processes visible to the invoking user",
+        ),
+        next_commands=(
+            "engineering inspect hygiene --json",
+            "engineering inspect hygiene --scratch-root /tmp --scratch-root ~ --json",
+        ),
     ),
 )
 

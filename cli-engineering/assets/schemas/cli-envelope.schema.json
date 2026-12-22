@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/markov-root/skills/schemas/cli-engineering/cli-envelope-v1.json",
+  "title": "Portfolio CLI JSON envelope v1",
+  "description": "Every --json output carries these keys beside the command's own payload keys. Generalises skill-feedback's cli-envelope v1 by allowing any cli name. Payload keys stay at the top level (additive).",
+  "type": "object",
+  "required": [
+    "cli",
+    "envelope_version",
+    "ok",
+    "command",
+    "exit_code",
+    "diagnostics",
+    "next"
+  ],
+  "properties": {
+    "cli": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+    "envelope_version": { "const": 1 },
+    "ok": { "type": "boolean" },
+    "command": { "type": "string" },
+    "exit_code": { "type": "integer" },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["code", "message"],
+        "properties": {
+          "code": { "type": "string" },
+          "severity": { "enum": ["error", "warning", "info"] },
+          "message": { "type": "string" },
+          "candidates": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "next": { "type": "array", "items": { "type": "string" } }
+  },
+  "additionalProperties": true
+}

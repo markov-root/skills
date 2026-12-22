@@ -8,8 +8,10 @@ from pathlib import Path
 from ..inspection import (
     inspect_repository,
     render_active_inspection,
+    render_hygiene,
     render_inspection,
     run_active_inspection,
+    run_hygiene,
 )
 from ..verification.artifact import artifact_identity, render_artifact
 from .contracts import (
@@ -22,14 +24,19 @@ from .contracts import (
 )
 
 ACTIVE_PROFILES = ("security", "privacy", "publication")
+# A read-only report, not an active scan: it runs no scanner and never deletes (task 0148).
+HYGIENE_PROFILE = "hygiene"
 
 
 def configure(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "profiles",
         nargs="*",
-        choices=ACTIVE_PROFILES,
-        help="explicit active inspection profiles; omit for passive repository mapping",
+        choices=(*ACTIVE_PROFILES, HYGIENE_PROFILE),
+        help=(
+            "explicit active inspection profiles, or `hygiene` for a read-only cleanup report; "
+            "omit for passive repository mapping"
+        ),
     )
     parser.add_argument(
         "--target",
@@ -53,14 +60,56 @@ def configure(parser: argparse.ArgumentParser) -> None:
         ),
     )
     parser.add_argument(
+        "--paths",
+        nargs="+",
+        default=[],
+        metavar="PATH",
+        help="project-relative paths whose adopted checks and fitness functions to name",
+    )
+    parser.add_argument(
         "--global-agents",
         metavar="PATH",
         help="explicit global AGENTS.md to report below project instructions",
     )
+    parser.add_argument(
+        "--scratch-root",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help=(
+            "hygiene only: also report agent scratch directly under PATH (e.g. /tmp or $HOME); "
+            "repeatable"
+        ),
+    )
+
+
+def _hygiene(args: argparse.Namespace) -> CommandResult:
+    if len(args.profiles) > 1:
+        raise ValueError("inspect hygiene is a standalone report; omit the other profiles")
+    if args.paths or args.global_agents:
+        raise ValueError("--paths and --global-agents apply to passive inspect only")
+    if args.target != "generic" or args.offline or args.dependency_evidence:
+        raise ValueError(
+            "--target, --offline, and --dependency-evidence do not apply to inspect hygiene"
+        )
+    report = run_hygiene(args.project_root, scratch_roots=args.scratch_root)
+    data = {
+        key: value
+        for key, value in report.items()
+        if key not in {"schema_version", "status", "root"}
+    }
+    code = EXIT_UNAVAILABLE if report["status"] == "unavailable" else EXIT_OK
+    return CommandResult(report["status"], Path(report["root"]), data, code, render_hygiene(report))
 
 
 def handle(args: argparse.Namespace) -> CommandResult:
+    if HYGIENE_PROFILE in args.profiles:
+        return _hygiene(args)
+    if args.scratch_root:
+        raise ValueError("--scratch-root requires the hygiene profile")
     if args.profiles:
+        if args.paths:
+            raise ValueError("--paths applies to passive inspect only; omit the active profiles")
         if "publication" in args.profiles and args.target == "generic":
             raise ValueError("inspect publication requires an explicit --target")
         if args.offline and not {"security", "publication"}.intersection(args.profiles):
@@ -109,6 +158,7 @@ def handle(args: argparse.Namespace) -> CommandResult:
         args.project_root,
         global_agents=args.global_agents,
         exact_root=True,
+        paths=tuple(args.paths),
     )
     root = Path(report["root"])
     data = {key: value for key, value in report.items() if key not in {"schema_version", "root"}}
@@ -127,7 +177,11 @@ SPEC = CommandSpec(
         "inspect",
         "Repository inspection",
         "Map authority, languages, tooling, risks, and adoption state before acting.",
-        ("entering an unfamiliar checkout", "preflighting security/privacy before publication"),
+        (
+            "entering an unfamiliar checkout",
+            "preflighting security/privacy before publication",
+            "listing merged branches, stale worktrees, artifact cruft and scratch to clean up",
+        ),
         ("running inferred project commands",),
         prerequisites=("a readable target directory",),
         evidence=("bounded passive facts or explicit active-layer records",),
@@ -136,6 +190,6 @@ SPEC = CommandSpec(
             "engineering suggest-manifest --json",
             'engineering start --intent "..." --paths ...',
         ),
-        references=("SKILL.md", "docs/CONTRACT.md"),
+        references=("SKILL.md", "docs/context/contract.md"),
     ),
 )

@@ -71,6 +71,6 @@ SPEC = CommandSpec(
         evidence=("versioned JSON or human text rendered from the same records",),
         limitations=("static explanations do not classify arbitrary natural-language intent",),
         next_commands=("engineering explain command.inspect",),
-        references=("SKILL.md", "docs/CONTRACT.md"),
+        references=("SKILL.md", "docs/context/contract.md"),
     ),
 )

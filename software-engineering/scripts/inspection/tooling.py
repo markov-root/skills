@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..execution import inspect_executable, run_process
+from ..execution import HARDENED_GIT, inspect_executable, run_process
 from .models import ToolEvidence, bounded_text
 
 
@@ -40,7 +40,7 @@ def tool_evidence(
 
 def is_git_work_tree(root: Path) -> bool:
     result = run_process(
-        ("git", "-C", str(root), "rev-parse", "--is-inside-work-tree"),
+        (*HARDENED_GIT, "-C", str(root), "rev-parse", "--is-inside-work-tree"),
         root=root,
         timeout_seconds=10,
         max_output_bytes=100,

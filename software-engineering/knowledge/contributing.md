@@ -9,7 +9,7 @@ knowledge:
 # contributing.md
 
 > **For AI agents:** Read Sections 1, 2, 3, 6, 7, and 8 before editing. If this file
-> doesn't answer your question, consult the [knowledge index](INDEX.md), but do not
+> doesn't answer your question, consult the [knowledge index](index.md), but do not
 > silently promote reference advice into a project rule. Propose the deviation and its
 > reason before applying it.
 >

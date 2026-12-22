@@ -10,34 +10,21 @@ import subprocess
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
-from ..documents.contracts import GENERIC_ROLES
-from ..documents.markdown import DocFinding
-from ..documents.validation import (
-    expand_markdown_paths,
-    scan_typed_documents,
-    validate_adopted_documents,
-    validate_documents,
-)
-from ..policy.document_paths import DocumentContainment
-from ..policy.manifest import Check, Manifest, ManifestError, ManifestV2, ReviewerDeclaration
+from ..policy.manifest import Check, Manifest, ManifestError, ReviewerDeclaration
 from ..policy.project_root import load_explicit_manifest, resolve_explicit_project_root
-from ..project.classifier import Change, classify_changes, git_changes, git_commit
-from ..project.discovery import Project, discover_instructions
+from ..project.classifier import Change, classify_changes, git_commit
+from ..project.discovery import Project
 from ..reviewers.semantic import build_review_packet, run_review
 from ..verification.checks import CheckResult, inspect_check_executable, run_check
-from ..verification.fitness import Selection, select_affected, validate_fitness
-from ..verification.fitness import from_manifest as fitness_from_manifest
-from ..verification.generated import from_manifest as generated_from_manifest
-from ..verification.generated import run_generator, verify_generated
+from ..verification.fitness import Selection, select_affected
 from .baseline import (
     BaselineIdentity,
     BaselineRecord,
     CheckRecord,
     ToolIdentity,
-    fingerprint_paths,
     incompatibilities,
     manifest_digest,
     read_baseline,
@@ -46,24 +33,43 @@ from .baseline import (
 )
 from .evidence import compare
 from .evidence import to_json as evidence_json
+from .git_state import (
+    _git_root,
+    _head_advance,
+    _head_recovery_commands,
+    _project_changes,
+    _replacement_start_command,
+    _repository_state,
+)
 from .lifecycle import (
+    LATE_APPLICABLE_REASON,
     AuthorityRecord,
     ChangeFact,
     CheckPlan,
     ClassificationFact,
     EvidenceFact,
     FinishRecord,
-    FitnessPlan,
     LifecycleError,
     ReviewPlan,
     StartRecord,
     ValidationFact,
+    finish_reasons,
+    read_finish,
     read_start,
     start_digest,
     write_finish,
     write_start_bundle,
 )
 from .rendering import render_finish, render_start
+from .scope import (
+    _authority,
+    _authority_changes,
+    _declared_changes,
+    _selection_plan,
+    _validate_requested_paths,
+    _within_declared_scope,
+)
+from .validations import _finish_validations
 
 
 @dataclass(frozen=True)
@@ -116,26 +122,6 @@ def _identity(
     )
 
 
-def _repository_state(root: Path) -> tuple[str | None, str]:
-    """Commit + project-scoped dirty change fingerprint.
-
-    Task 0105: non-Git projects honestly have no Git change context (empty change
-    fingerprint). Inside a real repository, changes are scoped to the project via
-    the existing project-relative filtering (repo-relative change names must not
-    be resolved against a nested project root, sibling projects must not leak,
-    and the project's own generated `.engineering` is excluded), and discovery
-    failures PROPAGATE with their original diagnostics — identity call sites
-    translate them into an explicit unavailable result before sealing anything.
-    """
-    changes = _project_changes(root)
-    paths = [
-        change.path
-        for change in changes
-        if change.path != ".engineering" and not change.path.startswith(".engineering/")
-    ]
-    return git_commit(root), fingerprint_paths(root, paths)
-
-
 def _tool_identities_for_checks(checks: Sequence[Check], root: Path) -> tuple[ToolIdentity, ...]:
     tools: list[ToolIdentity] = []
     for check in checks:
@@ -154,111 +140,12 @@ def _tool_identities_for_checks(checks: Sequence[Check], root: Path) -> tuple[To
     return tuple(tools)
 
 
-def _validate_requested_paths(paths: Sequence[str]) -> tuple[str, ...]:
-    normalized: list[str] = []
-    for value in paths:
-        path = PurePosixPath(value)
-        if (
-            not value
-            or path.is_absolute()
-            or ".." in path.parts
-            or "\\" in value
-            or "\x00" in value
-            or any(character in value for character in "*?[")
-        ):
-            raise ValueError(f"invalid repository-relative requested path: {value!r}")
-        normalized.append(path.as_posix())
-    return tuple(dict.fromkeys(normalized))
-
-
 def _recovery_code(value: str) -> str:
     if not re.fullmatch(r"[a-z][a-z0-9._-]{0,79}", value):
         raise ValueError(
             f"invalid manual recovery code {value!r}; use a non-sensitive lowercase identifier"
         )
     return value
-
-
-def _authority(
-    project: Project,
-    global_agents: str | Path | None,
-    *,
-    refuse_drift: bool = True,
-) -> tuple[AuthorityRecord, ...]:
-    project_root = project.root
-    manifest_path = project.manifest
-    instructions = discover_instructions(project, project_root, global_agents=global_agents)
-    if refuse_drift and any(item.drift for item in instructions):
-        raise ValueError("instruction drift must be resolved before starting a run")
-    authority = [
-        AuthorityRecord(
-            item.kind,
-            (
-                item.path.relative_to(project_root).as_posix()
-                if item.path.is_relative_to(project_root)
-                else str(item.path)
-            ),
-            item.sha256,
-            item.precedence,
-            item.drift,
-        )
-        for item in instructions
-    ]
-    authority.append(
-        AuthorityRecord(
-            "manifest",
-            manifest_path.relative_to(project_root).as_posix(),
-            hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
-            len(authority),
-        )
-    )
-    return tuple(authority)
-
-
-def _project_changes(root: Path) -> tuple[Change, ...]:
-    git_root = _git_root(root)
-    if git_root is None:
-        return ()
-    prefix = root.resolve().relative_to(git_root).as_posix()
-    scoped: list[Change] = []
-    for item in git_changes(git_root):
-        path = _relative_git_path(item.path, prefix)
-        old_path = _relative_git_path(item.old_path, prefix) if item.old_path else None
-        if path is None and old_path is None:
-            continue
-        scoped.append(Change(path or old_path or item.path, item.status, old_path))
-    return tuple(
-        item
-        for item in dict.fromkeys(scoped)
-        if item.path != ".engineering" and not item.path.startswith(".engineering/")
-    )
-
-
-def _git_root(root: Path) -> Path | None:
-    try:
-        result = subprocess.run(
-            ("git", "-C", str(root), "rev-parse", "--show-toplevel"),
-            check=False,
-            capture_output=True,
-            timeout=10,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if result.returncode != 0 or len(result.stdout) > 16_384:
-        return None
-    value = result.stdout.decode(errors="replace").strip()
-    return Path(value).resolve() if value else None
-
-
-def _relative_git_path(path: str | None, prefix: str) -> str | None:
-    if path is None:
-        return None
-    if prefix in {"", "."}:
-        return path
-    if path == prefix:
-        return "."
-    marker = f"{prefix}/"
-    return path[len(marker) :] if path.startswith(marker) else None
 
 
 def _ancestor_manifest_root(root: Path) -> Path | None:
@@ -288,54 +175,6 @@ def _exact_project(start: str | Path) -> tuple[Path, Manifest, Project, dict[str
     return resolution.root, manifest, project, resolution.to_dict()
 
 
-def _selection_plan(
-    manifest: Manifest,
-    root: Path,
-    paths: Sequence[str],
-    *,
-    full: bool = False,
-) -> tuple[dict[str, Selection], tuple[FitnessPlan, ...]]:
-    check_selections = {
-        item.check: item
-        for item in select_affected(
-            paths,
-            {name: check.applies_to for name, check in manifest.checks.items()},
-            full=full,
-        )
-    }
-    issues_by_name: dict[str, list[str]] = {}
-    for issue in validate_fitness(root, fitness_from_manifest(manifest)):
-        issues_by_name.setdefault(issue.fitness, []).append(issue.code)
-    fitness_selections = {
-        item.check: item
-        for item in select_affected(
-            paths,
-            {declaration.name: declaration.applies_to for declaration in manifest.fitness},
-            full=full,
-        )
-    }
-    fitness_plans: list[FitnessPlan] = []
-    for declaration in manifest.fitness:
-        selection = fitness_selections[declaration.name]
-        fitness_plans.append(
-            FitnessPlan(
-                declaration.name,
-                declaration.check,
-                selection.selected,
-                selection.reason,
-                declaration.references,
-                tuple(issues_by_name.get(declaration.name, ())),
-            )
-        )
-        if selection.selected and not check_selections[declaration.check].selected:
-            check_selections[declaration.check] = Selection(
-                declaration.check,
-                True,
-                f"required by applicable fitness function {declaration.name!r}",
-            )
-    return check_selections, tuple(fitness_plans)
-
-
 def start_run(
     start: str | Path,
     *,
@@ -347,10 +186,12 @@ def start_run(
     if not intent.strip():
         raise ValueError("intent must not be empty")
     root, manifest, project, root_resolution = _exact_project(start)
-    requested_paths = _validate_requested_paths(paths)
+    requested_paths = _validate_requested_paths(paths, manifest.artifact_roots)
     authority = _authority(project, global_agents)
     try:
-        preexisting = _project_changes(root) if project.git_root is not None else ()
+        preexisting = (
+            _project_changes(root, manifest.artifact_roots) if project.git_root is not None else ()
+        )
     except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
         return WorkflowResult("unavailable", root, {"reason": str(exc)})
     known_paths = {item.path for item in preexisting}
@@ -372,7 +213,7 @@ def start_run(
         manifest.checks[name] for name in manifest.checks if check_selections[name].selected
     )
     try:
-        repository_state = _repository_state(root)
+        repository_state = _repository_state(root, manifest.artifact_roots)
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
         return WorkflowResult("unavailable", root, {"reason": str(exc)})
     tools = _tool_identities_for_checks(selected_checks, root)
@@ -433,358 +274,6 @@ def start_run(
     )
 
 
-def _authority_changes(
-    before: Sequence[AuthorityRecord], after: Sequence[AuthorityRecord]
-) -> tuple[str, ...]:
-    old = {(item.kind, item.path): (item.sha256, item.precedence, item.drift) for item in before}
-    new = {(item.kind, item.path): (item.sha256, item.precedence, item.drift) for item in after}
-    changes: list[str] = []
-    for key in sorted(old.keys() | new.keys()):
-        if key not in old:
-            changes.append(f"added:{key[0]}:{key[1]}")
-        elif key not in new:
-            changes.append(f"removed:{key[0]}:{key[1]}")
-        elif old[key] != new[key]:
-            changes.append(f"changed:{key[0]}:{key[1]}")
-    return tuple(changes)
-
-
-def _within_declared_scope(path: str, requested: Sequence[str]) -> bool:
-    return any(path == item or path.startswith(f"{item.rstrip('/')}/") for item in requested)
-
-
-def _declared_changes(changes: Sequence[Change], requested: Sequence[str]) -> tuple[Change, ...]:
-    if not requested:
-        return tuple(changes)
-    return tuple(
-        item
-        for item in changes
-        if _within_declared_scope(item.path, requested)
-        or (item.old_path is not None and _within_declared_scope(item.old_path, requested))
-    )
-
-
-def _committed_paths_between(root: Path, before: str, after: str) -> tuple[str, ...]:
-    git_root = _git_root(root)
-    if git_root is None:
-        return ()
-    prefix = root.resolve().relative_to(git_root).as_posix()
-    pathspec = prefix if prefix not in {"", "."} else "."
-    try:
-        result = subprocess.run(
-            (
-                "git",
-                "-C",
-                str(git_root),
-                "diff",
-                "--name-status",
-                "-z",
-                "-M",
-                before,
-                after,
-                "--",
-                pathspec,
-            ),
-            check=False,
-            capture_output=True,
-            timeout=30,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise RuntimeError("could not compare concurrent Git commits") from exc
-    if result.returncode != 0 or len(result.stdout) > 10_000_000:
-        raise RuntimeError(
-            result.stderr.decode(errors="replace").strip()
-            or "could not compare concurrent Git commits"
-        )
-    paths: list[str] = []
-    fields = result.stdout.decode(errors="surrogateescape").split("\0")
-    index = 0
-    while index < len(fields) and fields[index]:
-        status = fields[index]
-        index += 1
-        count = 2 if status.startswith(("R", "C")) else 1
-        for raw in fields[index : index + count]:
-            relative = _relative_git_path(raw, prefix)
-            if relative is not None:
-                paths.append(relative)
-        index += count
-    return tuple(sorted(set(paths)))
-
-
-def _baseline_is_ancestor(root: Path, before: str, after: str) -> bool:
-    git_root = _git_root(root)
-    if git_root is None:
-        raise RuntimeError("could not resolve the Git root for concurrent history validation")
-    try:
-        result = subprocess.run(
-            ("git", "-C", str(git_root), "merge-base", "--is-ancestor", before, after),
-            check=False,
-            capture_output=True,
-            timeout=30,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise RuntimeError("could not validate concurrent Git history") from exc
-    if result.returncode == 0:
-        return True
-    if result.returncode == 1:
-        return False
-    raise RuntimeError(
-        result.stderr.decode(errors="replace").strip()
-        or "could not validate concurrent Git history"
-    )
-
-
-def _head_advance(
-    root: Path,
-    baseline_commit: str | None,
-    current_commit: str | None,
-    requested: Sequence[str],
-) -> dict[str, Any]:
-    if baseline_commit == current_commit:
-        return {
-            "status": "unchanged",
-            "baseline_commit": baseline_commit,
-            "current_commit": current_commit,
-            "committed_paths": [],
-            "declared_path_changes": [],
-        }
-    if baseline_commit is None or current_commit is None:
-        return {
-            "status": "conflict",
-            "baseline_commit": baseline_commit,
-            "current_commit": current_commit,
-            "committed_paths": [],
-            "declared_path_changes": list(requested),
-            "reason": "repository commit identity became unavailable",
-        }
-    baseline_is_ancestor = _baseline_is_ancestor(root, baseline_commit, current_commit)
-    committed = _committed_paths_between(root, baseline_commit, current_commit)
-    overlapping = (
-        tuple(path for path in committed if _within_declared_scope(path, requested))
-        if requested
-        else committed
-    )
-    if not baseline_is_ancestor:
-        return {
-            "status": "conflict",
-            "baseline_commit": baseline_commit,
-            "current_commit": current_commit,
-            "committed_paths": list(committed),
-            "declared_path_changes": list(overlapping),
-            "reason": "baseline commit is not an ancestor of current HEAD",
-        }
-    return {
-        "status": "conflict" if overlapping else "benign",
-        "baseline_commit": baseline_commit,
-        "current_commit": current_commit,
-        "committed_paths": list(committed),
-        "declared_path_changes": list(overlapping),
-        "reason": (
-            "concurrent commits changed declared run paths"
-            if overlapping
-            else "HEAD advanced only outside the declared run paths"
-        ),
-    }
-
-
-def _replacement_start_command(root: Path, start_record: StartRecord) -> str:
-    """One portable replacement-run command recovered from an immutable start record."""
-    restart = (
-        "engineering start --intent "
-        f"{shlex.quote(start_record.intent)} --project-root {shlex.quote(str(root))}"
-    )
-    if start_record.requested_paths:
-        restart += " --paths " + " ".join(
-            shlex.quote(path) for path in start_record.requested_paths
-        )
-    return restart
-
-
-def _head_recovery_commands(
-    root: Path,
-    start_record: StartRecord,
-    head_advance: dict[str, Any],
-) -> list[str]:
-    paths = tuple(head_advance.get("declared_path_changes", ()))
-    before = head_advance.get("baseline_commit")
-    after = head_advance.get("current_commit")
-    commands = []
-    if before and after and paths:
-        commands.append(
-            "git diff "
-            f"{shlex.quote(str(before))}..{shlex.quote(str(after))} -- "
-            + " ".join(shlex.quote(path) for path in paths)
-        )
-    commands.append(_replacement_start_command(root, start_record))
-    return commands
-
-
-def _finish_validations(
-    root: Path,
-    manifest: Manifest,
-    actual_paths: Sequence[str],
-    *,
-    full: bool,
-) -> tuple[ValidationFact, ...]:
-    facts: list[ValidationFact] = []
-    docs_selection = select_affected(
-        actual_paths,
-        {"docs": manifest.docs.include or ("**/*.md",)},
-        full=full,
-    )[0]
-    if docs_selection.selected:
-        paths = expand_markdown_paths(root, manifest.docs.include or ("**/*.md",))
-        normalized_actual_paths = tuple(
-            item
-            for path in actual_paths
-            if (item := _normalized_project_path(root, path)) is not None
-        )
-        if isinstance(manifest, ManifestV2):
-            _finish_v2_document_validations(
-                facts,
-                root,
-                manifest,
-                paths,
-                actual_paths,
-                normalized_actual_paths,
-                full=full,
-            )
-        else:
-            for item in validate_documents(root, manifest.docs, paths):
-                finding_path = _normalized_project_path(root, item.path)
-                if actual_paths and not (
-                    finding_path is not None
-                    and _within_declared_scope(finding_path, normalized_actual_paths)
-                ):
-                    continue
-                facts.append(
-                    ValidationFact("docs", item.code, f"{item.path}:{item.line}", item.message)
-                )
-    generated = generated_from_manifest(manifest)
-    generated_selections = {
-        item.check: item
-        for item in select_affected(
-            actual_paths,
-            {item.name: (*item.sources, *item.outputs) for item in generated},
-            full=full,
-        )
-    }
-    for item in generated:
-        if not generated_selections[item.name].selected:
-            continue
-        for finding in verify_generated(root, item, run_generator):
-            facts.append(
-                ValidationFact(
-                    f"generated:{item.name}",
-                    finding.code,
-                    finding.path or "",
-                    finding.message,
-                )
-            )
-    return tuple(facts)
-
-
-def _finish_v2_document_validations(
-    facts: list[ValidationFact],
-    root: Path,
-    manifest: ManifestV2,
-    paths: Sequence[str],
-    actual_paths: Sequence[str],
-    normalized_actual_paths: Sequence[str],
-    *,
-    full: bool,
-) -> None:
-    repository_root = root.resolve()
-    if repository_root != manifest.path.parent.resolve():
-        raise AssertionError("manifest-v2 finish root must remain the manifest repository root")
-    global_containment = DocumentContainment.for_global(repository_root)
-    global_scan = scan_typed_documents(
-        repository_root,
-        manifest.docs.currency,
-        containment=global_containment,
-    )
-    _append_finish_doc_facts(
-        facts,
-        validate_documents(
-            repository_root,
-            manifest.docs,
-            paths,
-            containment=global_containment,
-            typed_scan=global_scan,
-        ),
-        repository_root,
-        actual_paths,
-        normalized_actual_paths,
-        source="docs:global",
-    )
-    global_identities = frozenset(
-        f"{record.metadata['role']}:{record.metadata['id']}"
-        for record in global_scan.records
-        if record.metadata.get("role") in GENERIC_ROLES
-    )
-    for scope in manifest.document_projects.projects:
-        docs_root = scope.docs_root.relative_to(repository_root).as_posix()
-        affected = full or any(
-            _paths_intersect(path, docs_root) for path in normalized_actual_paths
-        )
-        if not affected:
-            continue
-        containment = DocumentContainment.for_scope(repository_root, scope)
-        scan = scan_typed_documents(
-            repository_root,
-            scope.currency,
-            containment=containment,
-            extra_known_identities=global_identities,
-        )
-        _append_finish_doc_facts(
-            facts,
-            validate_adopted_documents(
-                repository_root,
-                scope.currency,
-                containment=containment,
-                extra_known_identities=global_identities,
-                typed_scan=scan,
-            ),
-            repository_root,
-            actual_paths,
-            normalized_actual_paths,
-            source=f"docs:{scope.id}",
-        )
-
-
-def _append_finish_doc_facts(
-    facts: list[ValidationFact],
-    findings: Sequence[DocFinding],
-    root: Path,
-    actual_paths: Sequence[str],
-    normalized_actual_paths: Sequence[str],
-    *,
-    source: str,
-) -> None:
-    for item in findings:
-        finding_path = _normalized_project_path(root, item.path)
-        # Scope selection is an optimization; this per-finding filter is the correctness boundary.
-        if actual_paths and not (
-            finding_path is not None
-            and _within_declared_scope(finding_path, normalized_actual_paths)
-        ):
-            continue
-        facts.append(ValidationFact(source, item.code, f"{item.path}:{item.line}", item.message))
-
-
-def _paths_intersect(left: str, right: str) -> bool:
-    return _within_declared_scope(left, (right,)) or _within_declared_scope(right, (left,))
-
-
-def _normalized_project_path(root: Path, value: str) -> str | None:
-    candidate = Path(value)
-    resolved = candidate.resolve() if candidate.is_absolute() else (root / candidate).resolve()
-    try:
-        return resolved.relative_to(root.resolve()).as_posix()
-    except ValueError:
-        return None
-
-
 def _reviewer_blocking(declaration: ReviewerDeclaration) -> tuple[bool, str]:
     if not declaration.blocking:
         return False, "advisory project policy"
@@ -797,21 +286,17 @@ def _reviewer_blocking(declaration: ReviewerDeclaration) -> tuple[bool, str]:
     return True, f"blocking project policy owned by {declaration.owner}"
 
 
-def finish_run(
-    start: str | Path,
-    run_id: str,
-    *,
-    full: bool = False,
-    global_agents: str | Path | None = None,
-    manual_recovery: Sequence[str] = (),
-) -> WorkflowResult:
+def _validate_run_id(run_id: str) -> None:
     if (
         not run_id
         or run_id in {".", ".."}
         or any(character in run_id for character in ("/", "\\", "\x00"))
     ):
         raise LifecycleError("invalid run id")
-    root, manifest, project, root_resolution = _exact_project(start)
+
+
+def _read_run(root: Path, run_id: str) -> tuple[Path, BaselineRecord, StartRecord]:
+    """The sealed baseline and start record of one run, checked against each other."""
     run_directory = root / ".engineering" / "runs" / run_id
     if not run_directory.is_dir():
         raise LifecycleError(f"start run does not exist: {run_id}")
@@ -821,129 +306,45 @@ def finish_run(
         raise LifecycleError("start record run id does not match target")
     if start_record.baseline_digest != record_digest(baseline):
         raise LifecycleError("start record does not bind the stored baseline")
-    if (run_directory / "final.json").exists():
-        replacement = _replacement_start_command(root, start_record)
-        return WorkflowResult(
-            "incompatible",
-            root,
-            {
-                "run_id": run_id,
-                "root_resolution": root_resolution,
-                "incompatible_fields": ["final"],
-                "next_commands": [replacement],
-            },
-            "\n".join(
-                (
-                    f"Traversal root: `{root}`",
-                    "A finish record already exists for this run; the run is sealed.",
-                    "Review it, then start a replacement run:",
-                    f"- `{replacement}`",
-                )
-            ),
-        )
-    sealed_global = next(
-        (item.path for item in start_record.authority if item.kind == "global"),
-        None,
-    )
-    current_authority = _authority(
-        project,
-        global_agents or sealed_global,
-        refuse_drift=False,
-    )
-    authority_changes = _authority_changes(start_record.authority, current_authority)
-    if authority_changes:
-        recovery = _head_recovery_commands(
-            root,
-            start_record,
-            {
-                "baseline_commit": baseline.identity.commit,
-                "current_commit": git_commit(root),
-                "declared_path_changes": [],
-            },
-        )
-        return WorkflowResult(
-            "incompatible",
-            root,
-            {
-                "run_id": run_id,
-                "root_resolution": root_resolution,
-                "incompatible_fields": ["authority"],
-                "authority_changes": list(authority_changes),
-                "next_commands": recovery,
-            },
-            "\n".join(
-                (
-                    f"Traversal root: `{root}`",
-                    "Authority changed after this run started.",
-                    "Review the authority drift, then start a replacement run:",
-                    *(f"- `{command}`" for command in recovery),
-                )
-            ),
-        )
-    try:
-        all_actual_changes = _project_changes(root) if project.git_root is not None else ()
-    except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
-        return WorkflowResult("unavailable", root, {"reason": str(exc)})
-    actual_changes = _declared_changes(all_actual_changes, start_record.requested_paths)
-    actual_paths = tuple(item.path for item in actual_changes)
-    check_selections, fitness_plans = _selection_plan(manifest, root, actual_paths, full=full)
-    reviewer_declarations = tuple(manifest.reviewers.values())
-    for plan in start_record.checks:
-        if plan.selected and not check_selections[plan.name].selected:
-            check_selections[plan.name] = Selection(
-                plan.name,
-                True,
-                "selected by the immutable start contract",
+    return run_directory, baseline, start_record
+
+
+def _incompatible_result(
+    root: Path,
+    run_id: str,
+    root_resolution: dict[str, object],
+    fields: list[str],
+    detail: dict[str, Any],
+    recovery: list[str],
+    explanation: tuple[str, ...],
+) -> WorkflowResult:
+    """A finish that cannot compare against its baseline, with the commands that recover it."""
+    return WorkflowResult(
+        "incompatible",
+        root,
+        {
+            "run_id": run_id,
+            "root_resolution": root_resolution,
+            "incompatible_fields": fields,
+            **detail,
+            "next_commands": recovery,
+        },
+        "\n".join(
+            (
+                f"Traversal root: `{root}`",
+                *explanation,
+                *(f"- `{command}`" for command in recovery),
             )
-    selected_checks = tuple(
-        manifest.checks[name] for name in manifest.checks if check_selections[name].selected
+        ),
     )
-    try:
-        repository_state = _repository_state(root)
-    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
-        return WorkflowResult("unavailable", root, {"reason": str(exc)})
-    tools = _tool_identities_for_checks(selected_checks, root)
-    baseline_tool_names = {item.check for item in baseline.tools}
-    compatibility_tools = tuple(item for item in tools if item.check in baseline_tool_names)
-    compatibility_identity = _identity(
-        root,
-        manifest,
-        baseline.identity.profile,
-        compatibility_tools,
-        repository_state=repository_state,
-    )
-    head_advance = _head_advance(
-        root,
-        baseline.identity.commit,
-        compatibility_identity.commit,
-        start_record.requested_paths,
-    )
-    incompatible = list(incompatibilities(baseline.identity, compatibility_identity))
-    if "commit" in incompatible and head_advance["status"] == "benign":
-        incompatible.remove("commit")
-    elif "commit" in incompatible and head_advance["status"] == "conflict":
-        incompatible[incompatible.index("commit")] = "declared_paths"
-    if incompatible:
-        recovery = _head_recovery_commands(root, start_record, head_advance)
-        return WorkflowResult(
-            "incompatible",
-            root,
-            {
-                "run_id": run_id,
-                "root_resolution": root_resolution,
-                "incompatible_fields": list(dict.fromkeys(incompatible)),
-                "head_advance": head_advance,
-                "next_commands": recovery,
-            },
-            "\n".join(
-                (
-                    f"Traversal root: `{root}`",
-                    "The run overlaps a concurrent committed change in its declared paths.",
-                    "Inspect/reconcile that change, then start a replacement run:",
-                    *(f"- `{command}`" for command in recovery),
-                )
-            ),
-        )
+
+
+def _run_selected_checks(
+    manifest: Manifest,
+    check_selections: dict[str, Selection],
+    selected_checks: Sequence[Check],
+    root: Path,
+) -> tuple[tuple[CheckResult, ...], list[CheckRecord], list[CheckPlan]]:
     results = tuple(run_check(check, root) for check in selected_checks)
     result_by_name = {item.name: item for item in results}
     final_checks: list[CheckRecord] = []
@@ -959,27 +360,15 @@ def finish_run(
         check_plans.append(
             CheckPlan(name, selection.selected, selection.reason, check_record.status)
         )
-    try:
-        all_final_changes = _project_changes(root) if project.git_root is not None else ()
-    except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
-        return WorkflowResult("unavailable", root, {"reason": str(exc)})
-    final_changes = _declared_changes(all_final_changes, start_record.requested_paths)
-    final_paths = tuple(item.path for item in final_changes)
-    preexisting_paths = {item.path for item in start_record.preexisting_changes}
-    requested_paths = start_record.requested_paths
-    # Task 0123: omitting --paths declares whole-project scope, so no change is unexpected.
-    unexpected_changes = tuple(
-        item
-        for item in all_final_changes
-        if item.path not in preexisting_paths
-        and bool(requested_paths)
-        and not _within_declared_scope(item.path, requested_paths)
-    )
-    relevant_changes = tuple(dict.fromkeys((*final_changes, *unexpected_changes)))
-    relevant_paths = tuple(item.path for item in relevant_changes)
-    final_selections, final_fitness_plans = _selection_plan(
-        manifest, root, relevant_paths, full=full
-    )
+    return results, final_checks, check_plans
+
+
+def _mark_late_applicable(
+    check_plans: list[CheckPlan],
+    final_checks: list[CheckRecord],
+    final_selections: dict[str, Selection],
+) -> list[str]:
+    """Checks that became applicable only after the verification subprocesses ran."""
     late_applicable: list[str] = []
     for index, plan in enumerate(check_plans):
         if not plan.selected and final_selections[plan.name].selected:
@@ -988,70 +377,39 @@ def finish_run(
             check_plans[index] = CheckPlan(
                 plan.name,
                 False,
-                "became applicable after verification subprocesses ran",
+                LATE_APPLICABLE_REASON,
                 "skipped",
             )
-    fitness_plans = tuple(
-        final_plan if final_plan.selected and not initial_plan.selected else initial_plan
-        for initial_plan, final_plan in zip(fitness_plans, final_fitness_plans, strict=True)
-    )
-    classifications = classify_changes(
-        relevant_changes,
-        manifest.classifiers,
-        manifest.approval_required,
-    )
-    approvals = tuple(
-        dict.fromkeys(item.category for item in classifications if item.approval_required)
-    )
-    validations = _finish_validations(root, manifest, final_paths, full=full)
-    try:
-        final_repository_state = _repository_state(root)
-    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
-        return WorkflowResult("unavailable", root, {"reason": str(exc)})
-    final_identity = _identity(
-        root, manifest, "start", tools, repository_state=final_repository_state
-    )
-    evidence_items = compare(baseline.checks, final_checks)
-    evidence_facts = tuple(
-        EvidenceFact(
-            item.name,
-            item.classification,
-            item.baseline.status if item.baseline else None,
-            item.final.status if item.final else None,
-        )
-        for item in evidence_items
-    )
-    unexpected_paths = tuple(sorted(item.path for item in unexpected_changes))
-    start_classifications = {(item.category, item.path) for item in start_record.classifications}
-    scope_expansions = tuple(
-        sorted(
-            f"{item.category}:{item.path}"
-            for item in classifications
-            if (item.category, item.path) not in start_classifications
-        )
-    )
-    preexisting_failures = tuple(
-        item.name
-        for item in baseline.checks
-        if item.status in {"failed", "timed_out", "unavailable"}
-    )
-    checks_not_run = tuple(
-        f"{item.name}: {item.reason}" for item in check_plans if not item.selected
-    )
-    passed = sum(item.status == "passed" for item in final_checks)
-    claims = (
-        f"Executed {len(results)} selected declared checks; {passed} passed.",
-        f"Compared {len(evidence_facts)} declared check states with the immutable baseline.",
-        "Validated only the declared deterministic surfaces recorded in this artifact.",
-    )
-    assumptions = (
-        (
-            "Requested paths define intended scope; pre-existing changes are preserved separately."
-            if start_record.requested_paths
-            else "No requested paths were declared; the whole project is the declared scope."
-        ),
-    )
-    manual_recovery_steps = tuple(dict.fromkeys(_recovery_code(value) for value in manual_recovery))
+    return late_applicable
+
+
+_INCLUDED_REVIEW_EVIDENCE = (
+    "stated intent and requested paths",
+    "final changed paths and deterministic classifications",
+    "declared check, fitness, and validation evidence",
+    "candidate completion claims and assumptions",
+    "repository files available in an isolated copy except declared exclusions",
+)
+_OMITTED_REVIEW_EVIDENCE = (
+    "hidden reasoning traces",
+    "production runtime state and traces not present in the repository",
+    "credentials and paths declared sensitive or forbidden by project policy",
+)
+
+
+def _run_reviews(
+    manifest: Manifest,
+    root: Path,
+    start_record: StartRecord,
+    final_paths: Sequence[str],
+    relevant_changes: Sequence[Change],
+    classifications: Sequence[Any],
+    review_evidence: dict[str, Any],
+    *,
+    full: bool,
+) -> tuple[list[Any], list[ReviewPlan]]:
+    """Run every adopted semantic reviewer profile the final paths select."""
+    reviewer_declarations = tuple(manifest.reviewers.values())
     reviewer_selections = {
         item.check: item
         for item in select_affected(
@@ -1062,26 +420,6 @@ def finish_run(
     }
     review_results = []
     review_plans: list[ReviewPlan] = []
-    review_evidence = {
-        "checks": [asdict(item) for item in final_checks],
-        "fitness": [asdict(item) for item in fitness_plans],
-        "comparisons": [asdict(item) for item in evidence_facts],
-        "validations": [asdict(item) for item in validations],
-        "claims": list(claims),
-        "assumptions": list(assumptions),
-    }
-    included_review_evidence = (
-        "stated intent and requested paths",
-        "final changed paths and deterministic classifications",
-        "declared check, fitness, and validation evidence",
-        "candidate completion claims and assumptions",
-        "repository files available in an isolated copy except declared exclusions",
-    )
-    omitted_review_evidence = (
-        "hidden reasoning traces",
-        "production runtime state and traces not present in the repository",
-        "credentials and paths declared sensitive or forbidden by project policy",
-    )
     excluded_review_paths = tuple(
         dict.fromkeys((*manifest.paths.sensitive, *manifest.paths.forbidden))
     )
@@ -1109,8 +447,8 @@ def finish_run(
                 actual_changes=tuple(asdict(item) for item in relevant_changes),
                 classifications=tuple(asdict(item) for item in classifications),
                 evidence=review_evidence,
-                included_evidence=included_review_evidence,
-                omitted_evidence=omitted_review_evidence,
+                included_evidence=_INCLUDED_REVIEW_EVIDENCE,
+                omitted_evidence=_OMITTED_REVIEW_EVIDENCE,
             )
             result = run_review(
                 declaration,
@@ -1136,6 +474,20 @@ def finish_run(
                     declaration.owner,
                 )
             )
+    return review_results, review_plans
+
+
+def _residual_risks(
+    *,
+    unexpected_paths: Sequence[str],
+    scope_expansions: Sequence[str],
+    approvals: Sequence[str],
+    validations: Sequence[ValidationFact],
+    late_applicable: Sequence[str],
+    review_results: Sequence[Any],
+    final_checks: Sequence[CheckRecord],
+) -> tuple[list[str], tuple[str, ...]]:
+    """The finish record's residual risks, plus the reviews that need a human."""
     residual_risks: list[str] = [
         "Deterministic checks do not establish semantic or system-level correctness."
     ]
@@ -1174,6 +526,342 @@ def finish_run(
     )
     if failed_states:
         residual_risks.append(f"Checks not passing: {', '.join(failed_states)}")
+    return residual_risks, unhealthy_reviews
+
+
+def _finish_status(
+    *,
+    approvals: Sequence[str],
+    results: Sequence[CheckResult],
+    validations: Sequence[ValidationFact],
+    unexpected_paths: Sequence[str],
+    scope_expansions: Sequence[str],
+    late_applicable: Sequence[str],
+    review_plans: Sequence[ReviewPlan],
+    review_results: Sequence[Any],
+    unhealthy_reviews: Sequence[str],
+) -> str:
+    result_status = _result_status(results)
+    blocking_review_failure = any(
+        plan.blocking
+        and plan.selected
+        and (
+            plan.status != "completed"
+            or next(
+                item.verdict
+                for item in review_results
+                if item.reviewer == plan.reviewer and item.profile == plan.profile
+            )
+            != "pass"
+        )
+        for plan in review_plans
+    )
+    if approvals:
+        return "approval_required"
+    if (
+        result_status == "failed"
+        or validations
+        or unexpected_paths
+        or scope_expansions
+        or late_applicable
+        or blocking_review_failure
+    ):
+        return "failed"
+    if result_status == "unavailable":
+        return "unavailable"
+    if unhealthy_reviews:
+        return "passed_with_advisories"
+    return "passed"
+
+
+def _outcome(status: str, record: FinishRecord) -> dict[str, Any]:
+    """Machine-readable finish status with the reasons it did not pass (empty when passed)."""
+    return {"status": status, "reasons": [asdict(item) for item in finish_reasons(record)]}
+
+
+def _sealed_outcome(final: Path) -> tuple[dict[str, Any], tuple[str, ...]]:
+    """Why a sealed run ended as it did, re-derived from its final.json for a re-query."""
+    try:
+        record = read_finish(final)
+    except (LifecycleError, OSError, ValueError, KeyError, TypeError):
+        return {}, ()
+    reasons = finish_reasons(record)
+    detail = {"sealed_reasons": [asdict(item) for item in reasons]}
+    lines = tuple(f"- Sealed with: {item.code} ({item.detail})" for item in reasons)
+    return detail, lines
+
+
+def _sealed_or_drifted(
+    root: Path,
+    run_id: str,
+    root_resolution: dict[str, object],
+    project: Project,
+    run_directory: Path,
+    baseline: BaselineRecord,
+    start_record: StartRecord,
+    global_agents: str | Path | None,
+) -> tuple[WorkflowResult | None, tuple[AuthorityRecord, ...], tuple[str, ...]]:
+    """Refuse a sealed run or one whose authority drifted; otherwise return current authority."""
+    if (run_directory / "final.json").exists():
+        sealed_detail, sealed_lines = _sealed_outcome(run_directory / "final.json")
+        refusal = _incompatible_result(
+            root,
+            run_id,
+            root_resolution,
+            ["final"],
+            sealed_detail,
+            [_replacement_start_command(root, start_record)],
+            (
+                "A finish record already exists for this run; the run is sealed.",
+                *sealed_lines,
+                "Review it, then start a replacement run:",
+            ),
+        )
+        return refusal, (), ()
+    sealed_global = next(
+        (item.path for item in start_record.authority if item.kind == "global"),
+        None,
+    )
+    current_authority = _authority(project, global_agents or sealed_global, refuse_drift=False)
+    authority_changes = _authority_changes(start_record.authority, current_authority)
+    if not authority_changes:
+        return None, current_authority, authority_changes
+    head = {
+        "baseline_commit": baseline.identity.commit,
+        "current_commit": git_commit(root),
+        "declared_path_changes": [],
+    }
+    refusal = _incompatible_result(
+        root,
+        run_id,
+        root_resolution,
+        ["authority"],
+        {"authority_changes": list(authority_changes)},
+        _head_recovery_commands(root, start_record, head),
+        (
+            "Authority changed after this run started.",
+            "Review the authority drift, then start a replacement run:",
+        ),
+    )
+    return refusal, current_authority, authority_changes
+
+
+def _head_compatibility(
+    root: Path,
+    manifest: Manifest,
+    baseline: BaselineRecord,
+    start_record: StartRecord,
+    tools: Sequence[ToolIdentity],
+    repository_state: tuple[str | None, str],
+) -> tuple[dict[str, Any], list[str]]:
+    """The HEAD-advance verdict and the baseline fields the current state is incompatible with."""
+    baseline_tool_names = {item.check for item in baseline.tools}
+    compatibility_identity = _identity(
+        root,
+        manifest,
+        baseline.identity.profile,
+        tuple(item for item in tools if item.check in baseline_tool_names),
+        repository_state=repository_state,
+    )
+    head_advance = _head_advance(
+        root,
+        baseline.identity.commit,
+        compatibility_identity.commit,
+        start_record.requested_paths,
+        manifest.artifact_roots,
+    )
+    incompatible = list(incompatibilities(baseline.identity, compatibility_identity))
+    if "commit" in incompatible and head_advance["status"] == "benign":
+        incompatible.remove("commit")
+    elif "commit" in incompatible and head_advance["status"] == "conflict":
+        incompatible[incompatible.index("commit")] = "declared_paths"
+    return head_advance, incompatible
+
+
+def _unexpected_changes(
+    all_final_changes: Sequence[Change], start_record: StartRecord
+) -> tuple[Change, ...]:
+    preexisting_paths = {item.path for item in start_record.preexisting_changes}
+    requested_paths = start_record.requested_paths
+    # Task 0123: omitting --paths declares whole-project scope, so no change is unexpected.
+    return tuple(
+        item
+        for item in all_final_changes
+        if item.path not in preexisting_paths
+        and bool(requested_paths)
+        and not _within_declared_scope(item.path, requested_paths)
+    )
+
+
+def _evidence_facts(evidence_items: Sequence[Any]) -> tuple[EvidenceFact, ...]:
+    return tuple(
+        EvidenceFact(
+            item.name,
+            item.classification,
+            item.baseline.status if item.baseline else None,
+            item.final.status if item.final else None,
+        )
+        for item in evidence_items
+    )
+
+
+def _scope_expansions(classifications: Sequence[Any], start_record: StartRecord) -> tuple[str, ...]:
+    """Change classifications the final state has that the start record did not."""
+    start_classifications = {(item.category, item.path) for item in start_record.classifications}
+    return tuple(
+        sorted(
+            f"{item.category}:{item.path}"
+            for item in classifications
+            if (item.category, item.path) not in start_classifications
+        )
+    )
+
+
+def _claims_and_assumptions(
+    results: Sequence[CheckResult],
+    final_checks: Sequence[CheckRecord],
+    evidence_facts: Sequence[EvidenceFact],
+    start_record: StartRecord,
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    passed = sum(item.status == "passed" for item in final_checks)
+    claims = (
+        f"Executed {len(results)} selected declared checks; {passed} passed.",
+        f"Compared {len(evidence_facts)} declared check states with the immutable baseline.",
+        "Validated only the declared deterministic surfaces recorded in this artifact.",
+    )
+    assumptions = (
+        (
+            "Requested paths define intended scope; pre-existing changes are preserved separately."
+            if start_record.requested_paths
+            else "No requested paths were declared; the whole project is the declared scope."
+        ),
+    )
+    return claims, assumptions
+
+
+def finish_run(
+    start: str | Path,
+    run_id: str,
+    *,
+    full: bool = False,
+    global_agents: str | Path | None = None,
+    manual_recovery: Sequence[str] = (),
+) -> WorkflowResult:
+    _validate_run_id(run_id)
+    root, manifest, project, root_resolution = _exact_project(start)
+    run_directory, baseline, start_record = _read_run(root, run_id)
+    refusal, current_authority, authority_changes = _sealed_or_drifted(
+        root, run_id, root_resolution, project, run_directory, baseline, start_record, global_agents
+    )
+    if refusal is not None:
+        return refusal
+    try:
+        all_actual_changes = (
+            _project_changes(root, manifest.artifact_roots) if project.git_root is not None else ()
+        )
+    except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+        return WorkflowResult("unavailable", root, {"reason": str(exc)})
+    actual_changes = _declared_changes(all_actual_changes, start_record.requested_paths)
+    actual_paths = tuple(item.path for item in actual_changes)
+    check_selections, fitness_plans = _selection_plan(manifest, root, actual_paths, full=full)
+    for plan in start_record.checks:
+        if plan.selected and not check_selections[plan.name].selected:
+            check_selections[plan.name] = Selection(
+                plan.name, True, "selected by the immutable start contract"
+            )
+    selected_checks = tuple(
+        manifest.checks[name] for name in manifest.checks if check_selections[name].selected
+    )
+    try:
+        repository_state = _repository_state(root, manifest.artifact_roots)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        return WorkflowResult("unavailable", root, {"reason": str(exc)})
+    tools = _tool_identities_for_checks(selected_checks, root)
+    head_advance, incompatible = _head_compatibility(
+        root, manifest, baseline, start_record, tools, repository_state
+    )
+    if incompatible:
+        return _incompatible_result(
+            root,
+            run_id,
+            root_resolution,
+            list(dict.fromkeys(incompatible)),
+            {"head_advance": head_advance},
+            _head_recovery_commands(root, start_record, head_advance),
+            (
+                "The run overlaps a concurrent committed change in its declared paths.",
+                "Inspect/reconcile that change, then start a replacement run:",
+            ),
+        )
+    results, final_checks, check_plans = _run_selected_checks(
+        manifest, check_selections, selected_checks, root
+    )
+    try:
+        all_final_changes = (
+            _project_changes(root, manifest.artifact_roots) if project.git_root is not None else ()
+        )
+    except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+        return WorkflowResult("unavailable", root, {"reason": str(exc)})
+    final_changes = _declared_changes(all_final_changes, start_record.requested_paths)
+    final_paths = tuple(item.path for item in final_changes)
+    unexpected_changes = _unexpected_changes(all_final_changes, start_record)
+    relevant_changes = tuple(dict.fromkeys((*final_changes, *unexpected_changes)))
+    final_selections, final_fitness_plans = _selection_plan(
+        manifest, root, tuple(item.path for item in relevant_changes), full=full
+    )
+    late_applicable = _mark_late_applicable(check_plans, final_checks, final_selections)
+    fitness_plans = tuple(
+        final_plan if final_plan.selected and not initial_plan.selected else initial_plan
+        for initial_plan, final_plan in zip(fitness_plans, final_fitness_plans, strict=True)
+    )
+    classifications = classify_changes(
+        relevant_changes, manifest.classifiers, manifest.approval_required
+    )
+    approvals = tuple(
+        dict.fromkeys(item.category for item in classifications if item.approval_required)
+    )
+    validations = _finish_validations(root, manifest, final_paths, full=full)
+    try:
+        final_repository_state = _repository_state(root, manifest.artifact_roots)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        return WorkflowResult("unavailable", root, {"reason": str(exc)})
+    final_identity = _identity(
+        root, manifest, "start", tools, repository_state=final_repository_state
+    )
+    evidence_items = compare(baseline.checks, final_checks)
+    evidence_facts = _evidence_facts(evidence_items)
+    unexpected_paths = tuple(sorted(item.path for item in unexpected_changes))
+    scope_expansions = _scope_expansions(classifications, start_record)
+    claims, assumptions = _claims_and_assumptions(
+        results, final_checks, evidence_facts, start_record
+    )
+    manual_recovery_steps = tuple(dict.fromkeys(_recovery_code(value) for value in manual_recovery))
+    review_results, review_plans = _run_reviews(
+        manifest,
+        root,
+        start_record,
+        final_paths,
+        relevant_changes,
+        classifications,
+        {
+            "checks": [asdict(item) for item in final_checks],
+            "fitness": [asdict(item) for item in fitness_plans],
+            "comparisons": [asdict(item) for item in evidence_facts],
+            "validations": [asdict(item) for item in validations],
+            "claims": list(claims),
+            "assumptions": list(assumptions),
+        },
+        full=full,
+    )
+    residual_risks, unhealthy_reviews = _residual_risks(
+        unexpected_paths=unexpected_paths,
+        scope_expansions=scope_expansions,
+        approvals=approvals,
+        validations=validations,
+        late_applicable=late_applicable,
+        review_results=review_results,
+        final_checks=final_checks,
+    )
     finish_record = FinishRecord(
         run_id=run_id,
         baseline_digest=record_digest(baseline),
@@ -1208,45 +896,30 @@ def finish_run(
         review_plans=tuple(review_plans),
         reviews=tuple(review_results),
         claims=claims,
-        checks_not_run=checks_not_run,
-        preexisting_failures=preexisting_failures,
+        checks_not_run=tuple(
+            f"{item.name}: {item.reason}" for item in check_plans if not item.selected
+        ),
+        preexisting_failures=tuple(
+            item.name
+            for item in baseline.checks
+            if item.status in {"failed", "timed_out", "unavailable"}
+        ),
         manual_recovery_steps=manual_recovery_steps,
         assumptions=assumptions,
         residual_risks=tuple(residual_risks),
     )
     final_path = write_finish(root, run_id, finish_record)
-    result_status = _result_status(results)
-    blocking_review_failure = any(
-        plan.blocking
-        and plan.selected
-        and (
-            plan.status != "completed"
-            or next(
-                item.verdict
-                for item in review_results
-                if item.reviewer == plan.reviewer and item.profile == plan.profile
-            )
-            != "pass"
-        )
-        for plan in review_plans
+    status = _finish_status(
+        approvals=approvals,
+        results=results,
+        validations=validations,
+        unexpected_paths=unexpected_paths,
+        scope_expansions=scope_expansions,
+        late_applicable=late_applicable,
+        review_plans=review_plans,
+        review_results=review_results,
+        unhealthy_reviews=unhealthy_reviews,
     )
-    if approvals:
-        status = "approval_required"
-    elif (
-        result_status == "failed"
-        or validations
-        or unexpected_paths
-        or scope_expansions
-        or late_applicable
-        or blocking_review_failure
-    ):
-        status = "failed"
-    elif result_status == "unavailable":
-        status = "unavailable"
-    elif unhealthy_reviews:
-        status = "passed_with_advisories"
-    else:
-        status = "passed"
     return WorkflowResult(
         status,
         root,
@@ -1257,6 +930,7 @@ def finish_run(
             "final": final_path.relative_to(root).as_posix(),
             "record": asdict(finish_record),
             "summary": evidence_json(evidence_items)["summary"],
+            "outcome": _outcome(status, finish_record),
         },
-        render_finish(finish_record, root),
+        render_finish(finish_record, root, status),
     )

@@ -12,11 +12,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from ..errors import BaselineError
+
 SCHEMA_VERSION = 1
-
-
-class BaselineError(ValueError):
-    """A baseline is invalid, tampered with, or incompatible."""
 
 
 @dataclass(frozen=True)

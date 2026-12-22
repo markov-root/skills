@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/markov-root/skills/schemas/cli-engineering/smoke-manifest-v1.json",
+  "title": "Installed-artifact smoke manifest (dev/tests/smoke-manifest.json) v1",
+  "description": "Hygiene rule R3: maps every command declared in assets/cli.json to at least one smoke case that runs the installed target from a fresh cwd with a timeout and asserts a real outcome. 'covers' feeds the R4 documented-surface comparison.",
+  "type": "object",
+  "required": ["schema_version", "cases"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "skill": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+    "cases": { "type": "array", "items": { "$ref": "#/$defs/case" } }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "relative_path": {
+      "description": "A path relative to the case's scratch directory: no leading '/' or '~' and no '..' segment.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?![/~])(?!.*(^|/)\\.\\.(/|$)).+$"
+    },
+    "case": {
+      "type": "object",
+      "required": ["id", "command", "argv", "timeout_seconds", "expect"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+        "command": {
+          "description": "A command or entry-point name declared in assets/cli.json.",
+          "type": "string",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        },
+        "argv": {
+          "description": "Arguments after the command; '{artifact}' expands to the artifact root and '{scratch}' to the case's scratch directory.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "env": {
+          "description": "Environment overrides applied last, on top of the inherited environment. '{scratch}' and '{artifact}' expand in values; null removes the variable.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "additionalProperties": { "type": ["string", "null"] }
+        },
+        "stdin": {
+          "description": "Text fed to the asserted run's standard input (a hook's JSON payload); '{scratch}' and '{artifact}' expand. Setup steps and runs without it get an empty stdin.",
+          "type": "string"
+        },
+        "files": {
+          "description": "Files written under '{scratch}' before setup: relative path to text content.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/relative_path" },
+          "additionalProperties": { "type": "string" }
+        },
+        "setup": {
+          "description": "Argv lists for the same command, run in order in the case's scratch directory and environment before argv; each must exit 0.",
+          "type": "array",
+          "items": { "type": "array", "items": { "type": "string" } }
+        },
+        "timeout_seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 3600
+        },
+        "network": {
+          "description": "true only when the case needs the network.",
+          "type": "boolean"
+        },
+        "prerequisites": {
+          "description": "Binaries the case needs; missing ones are reported as unavailable.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "draft": {
+          "description": "Set by 'smoke-manifest generate'; a draft case fails 'check' until filled in.",
+          "type": "boolean"
+        },
+        "covers": {
+          "description": "Documented commands and options this case exercises (R4).",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "expect": {
+          "type": "object",
+          "required": ["exit_code"],
+          "properties": {
+            "exit_code": { "type": "integer" },
+            "stdout_contains": {
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            "stderr_contains": {
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            "json": {
+              "description": "Top-level keys and the exact values stdout's JSON object must carry.",
+              "type": "object"
+            },
+            "files_exist": {
+              "description": "Glob patterns relative to '{scratch}'; each must match at least one path after the run.",
+              "type": "array",
+              "items": { "$ref": "#/$defs/relative_path" }
+            },
+            "files_absent": {
+              "description": "Glob patterns relative to '{scratch}'; none may match after the run.",
+              "type": "array",
+              "items": { "$ref": "#/$defs/relative_path" }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

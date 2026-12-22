@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/markov-root/skills/schemas/cli-engineering/cli-v1.json",
+  "title": "Skill CLI declaration (assets/cli.json) v1",
+  "description": "Declares a skill's launchable commands. Read by skill-manager (PATH launchers), skill-feedback (instrumentation coverage) and the portfolio hygiene checks (R1, R2, C5). Command objects are closed because skill-manager refuses unknown command keys; per-command metadata lives in the top-level components and compat maps. Smoke cases live in dev/tests/smoke-manifest.json (smoke-manifest.schema.json), not here, because dev/ never ships.",
+  "type": "object",
+  "required": ["schema_version", "commands"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "commands": {
+      "description": "Binary name -> launch declaration. Names follow skill-manager's NAME pattern and length limit.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+        "maxLength": 64
+      },
+      "additionalProperties": { "$ref": "#/$defs/command" }
+    },
+    "entry_points": {
+      "description": "Executables the skill ships that a harness or another program runs by absolute path, never from PATH (e.g. a Claude Code statusLine hook). skill-manager writes no launcher for them; validate and the smoke manifest (R2, R3) cover them like commands. Names must not repeat a command name.",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+        "maxLength": 64
+      },
+      "additionalProperties": { "$ref": "#/$defs/entry_point" }
+    },
+    "feedback": {
+      "description": "skill-feedback integration declarations.",
+      "type": "object",
+      "properties": {
+        "envelope": {
+          "description": "true when every --json output is envelope v1.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "components": {
+      "description": "Bundled components that keep their own version namespace (hygiene R1).",
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z0-9]+(?:[-_][a-z0-9]+)*$" },
+      "additionalProperties": { "$ref": "#/$defs/component" }
+    },
+    "compat": {
+      "description": "Compatibility shims and aliases with their removal trigger (hygiene C5).",
+      "type": "array",
+      "items": { "$ref": "#/$defs/compat" }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "relative_path": {
+      "description": "Relative to the artifact root; never absolute, never containing a '..' segment.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?!(?:.*/)?\\.\\.(?:/|$)).+$"
+    },
+    "command": {
+      "type": "object",
+      "required": ["runner", "path"],
+      "properties": {
+        "runner": {
+          "description": "exec: run the target directly (must be mode 755); python3/bash: interpreter + target; uv: uv run --script target.",
+          "enum": ["exec", "python3", "bash", "uv"]
+        },
+        "path": {
+          "description": "The command's target, relative to the artifact root and inside scripts/.",
+          "allOf": [
+            { "$ref": "#/$defs/relative_path" },
+            { "pattern": "^scripts/" }
+          ]
+        },
+        "args": {
+          "description": "Fixed arguments placed after the target.",
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[^\\u0000]*$" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "entry_point": {
+      "type": "object",
+      "required": ["kind", "runner", "path"],
+      "properties": {
+        "kind": {
+          "description": "hook: run by a harness from its settings (statusLine, hook events) by absolute path.",
+          "enum": ["hook"]
+        },
+        "runner": { "$ref": "#/$defs/command/properties/runner" },
+        "path": { "$ref": "#/$defs/command/properties/path" },
+        "args": { "$ref": "#/$defs/command/properties/args" }
+      },
+      "additionalProperties": false
+    },
+    "component": {
+      "type": "object",
+      "required": ["commands", "version_source"],
+      "properties": {
+        "commands": {
+          "description": "Declared command names whose --version reports this component.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" }
+        },
+        "version_source": {
+          "description": "File holding the component version, relative to the artifact root.",
+          "$ref": "#/$defs/relative_path"
+        },
+        "changelog": {
+          "description": "The component's own CHANGELOG.md (hygiene D5).",
+          "$ref": "#/$defs/relative_path"
+        }
+      },
+      "additionalProperties": false
+    },
+    "compat": {
+      "type": "object",
+      "required": ["surface", "remove_when", "owner"],
+      "properties": {
+        "surface": {
+          "description": "The deprecated command, verb or flag as typed, e.g. 'engineering document'.",
+          "type": "string",
+          "minLength": 1
+        },
+        "replaced_by": { "type": "string", "minLength": 1 },
+        "remove_when": {
+          "description": "Observable removal trigger, not a date alone.",
+          "type": "string",
+          "minLength": 8
+        },
+        "owner": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    }
+  }
+}

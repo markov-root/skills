@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""`cli-engineering` runtime launcher. Stdlib only; Python >= 3.11. The public adapter is ../cli-engineering."""
+import os
+import sys
+
+sys.dont_write_bytecode = True  # never leave __pycache__ inside the installed skill
+if sys.version_info < (3, 11):
+    sys.stderr.write("cli-engineering: needs Python >= 3.11 (found %d.%d)\n" % sys.version_info[:2])
+    raise SystemExit(127)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+from cli_engineering.app import main  # noqa: E402
+
+raise SystemExit(main())

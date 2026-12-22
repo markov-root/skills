@@ -126,6 +126,10 @@ def git_changes(root: Path, base_ref: str | None = None) -> tuple[Change, ...]:
         if proc.status != "passed":
             error = proc.stderr.decode(errors="replace").strip()
             raise RuntimeError(error or "git diff failed")
+        if proc.stdout_truncated:
+            raise RuntimeError(
+                "git change discovery output was truncated; the change set is incomplete"
+            )
         fields = proc.stdout.decode(errors="surrogateescape").split("\0")
         index = 0
         while index < len(fields) and fields[index]:
@@ -140,7 +144,16 @@ def git_changes(root: Path, base_ref: str | None = None) -> tuple[Change, ...]:
                 index += 1
     if not base_ref:
         untracked = run_process(
-            ("git", "-C", str(root), "ls-files", "--others", "--exclude-standard", "-z"),
+            (
+                "git",
+                "-C",
+                str(root),
+                "ls-files",
+                "--full-name",
+                "--others",
+                "--exclude-standard",
+                "-z",
+            ),
             root=root,
             timeout_seconds=10,
             max_output_bytes=10_000_000,
@@ -148,6 +161,10 @@ def git_changes(root: Path, base_ref: str | None = None) -> tuple[Change, ...]:
         if untracked.status != "passed":
             error = untracked.stderr.decode(errors="replace").strip()
             raise RuntimeError(error or "git ls-files failed")
+        if untracked.stdout_truncated:
+            raise RuntimeError(
+                "untracked-file discovery output was truncated; the change set is incomplete"
+            )
         result.extend(
             Change(path, "??")
             for path in untracked.stdout.decode("utf-8", "surrogateescape").split("\0")

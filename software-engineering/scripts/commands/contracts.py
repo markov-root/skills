@@ -8,10 +8,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from ..policy.manifest import ManifestError
+from ..errors import BaselineError, LifecycleError
+from ..policy.manifest_core import ManifestError
 from ..project.discovery import DiscoveryError
-from ..runs.baseline import BaselineError
-from ..runs.lifecycle import LifecycleError
 
 EXIT_OK = 0
 EXIT_CHECK_FAILED = 1

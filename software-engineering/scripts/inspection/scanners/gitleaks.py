@@ -7,7 +7,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from ...execution import run_process
+from ...execution import HARDENED_GIT, run_process
 from ..models import (
     ActiveFinding,
     InspectionLayer,
@@ -15,6 +15,7 @@ from ..models import (
     fingerprint,
     reportable_path,
     safe_path,
+    scanner_config_disclosure,
 )
 from ..tooling import is_git_work_tree, tool_evidence
 
@@ -143,6 +144,7 @@ def run_gitleaks(root: Path) -> InspectionLayer:
         limitations=(
             "Pattern/entropy scanning cannot prove that every credential form is covered.",
             "No credential verification or network validation was performed.",
+            *scanner_config_disclosure(root, (".gitleaks.toml", ".gitleaksignore"), "Gitleaks"),
         ),
     )
 
@@ -153,7 +155,7 @@ def _root_owns_git_history(root: Path) -> bool:
     if not is_git_work_tree(root):
         return False
     result = run_process(
-        ("git", "-C", str(root), "rev-parse", "--show-toplevel"),
+        (*HARDENED_GIT, "-C", str(root), "rev-parse", "--show-toplevel"),
         root=root,
         timeout_seconds=10,
         max_output_bytes=16_384,

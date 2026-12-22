@@ -181,6 +181,9 @@ Validation phase depends on the consumer:
 | Plugin         | Let the host validate schema/capabilities, then re-check trust-boundary invariants inside the plugin.                                    |
 | Build-time     | Validate at configuration/build planning before producing an artifact; record the effective inputs in build provenance.                  |
 
+For an agent-facing CLI, where config, state and run records live (XDG paths) is set by the
+`cli-engineering` skill (`knowledge/state-and-records.md`).
+
 For a service, a common sequence is:
 
 1. Parse the configuration required for the capabilities being activated.

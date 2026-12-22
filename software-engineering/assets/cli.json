@@ -5,5 +5,31 @@
       "runner": "exec",
       "path": "scripts/engineering"
     }
-  }
+  },
+  "compat": [
+    {
+      "surface": "engineering document VERB",
+      "replaced_by": "documentation VERB",
+      "remove_when": "the ADR 0008 D3 count reaches zero (no executable callers, instruction-file mentions or generators emitting the old shape) and one software-engineering minor release has shipped the stderr deprecation line; tracked in documentation task 0001",
+      "owner": "software-engineering maintainer"
+    },
+    {
+      "surface": "engineering docs",
+      "replaced_by": "documentation check",
+      "remove_when": "the ADR 0008 D3 count reaches zero (no executable callers, instruction-file mentions or generators emitting the old shape) and one software-engineering minor release has shipped the stderr deprecation line; tracked in documentation task 0001",
+      "owner": "software-engineering maintainer"
+    },
+    {
+      "surface": "engineering task",
+      "replaced_by": "documentation task",
+      "remove_when": "the ADR 0008 D3 count reaches zero (no executable callers, instruction-file mentions or generators emitting the old shape) and one software-engineering minor release has shipped the stderr deprecation line; tracked in documentation task 0001",
+      "owner": "software-engineering maintainer"
+    },
+    {
+      "surface": "engineering record lint",
+      "replaced_by": "documentation lint",
+      "remove_when": "the ADR 0008 D3 count reaches zero (no executable callers, instruction-file mentions or generators emitting the old shape) and one software-engineering minor release has shipped the stderr deprecation line; tracked in documentation task 0001",
+      "owner": "software-engineering maintainer"
+    }
+  ]
 }

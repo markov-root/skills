@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "name": "software",
+  "description": "A software project: the record roles, folder map and defaults of software-engineering 0.13.3, unchanged.",
+  "roles": [
+    "task",
+    "adr",
+    "audit",
+    "research",
+    "lesson",
+    "handoff",
+    "plan",
+    "specification",
+    "knowledge",
+    "reference",
+    "standard",
+    "guide",
+    "roadmap",
+    "changelog",
+    "runbook",
+    "index",
+    "template"
+  ],
+  "folders": {
+    "task": "tasks",
+    "adr": "adr",
+    "audit": "audits",
+    "research": "research",
+    "lesson": "lessons",
+    "handoff": "handoffs",
+    "plan": "plans"
+  },
+  "roles_closed": false,
+  "required_fields": {},
+  "defaults": {
+    "docs_root": "dev/docs",
+    "metadata_key": "engineering_document"
+  }
+}

@@ -630,7 +630,7 @@ When reviewing an existing system, ask these in order:
     exists anywhere the team can find — decisions also live in tasks, reviews, and code — the
     rationale is missing and worth closing. But decisions that never warranted a record are not a
     gap, and an existing ADR is authority only while accepted and unsuperseded; route new decisions
-    through the worthiness table in [documentation structure](documentation-structure.md).)
+    through the worthiness table in documentation structure (the documentation skill's `knowledge/documentation-structure.md`).)
 
 ---
 

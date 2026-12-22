@@ -47,6 +47,7 @@ def render_inspection(report: dict[str, Any]) -> str:
         f"- Root: `{report['root']}`",
         *promotion_note,
         f"- Git: {'yes' if repository['git'] else 'no'}"
+        + (f" (nested in `{git['git_root']}`)" if git.get("nested") else "")
         + (
             f" · branch `{git.get('branch') or 'detached'}` · "
             f"{git.get('dirty_count', 0)} changed path(s)"
@@ -63,6 +64,7 @@ def render_inspection(report: dict[str, Any]) -> str:
         f"- Languages: {language_names}",
         f"- Package managers: {manager_names}",
         f"- Candidate commands: {command_count} (observed only; none adopted)",
+        *_verification_lines(report.get("verification")),
         f"- Risk signals: {risk_names}",
         "",
         "Use `engineering explain command.inspect` to see scope, effects, evidence, and limits.",
@@ -142,3 +144,19 @@ def render_active_inspection(report: dict[str, Any]) -> str:
         )
     )
     return "\n".join(lines)
+
+
+def _verification_lines(verification: dict[str, Any] | None) -> list[str]:
+    """Name the project's own verification so an agent does not miss it (task 0147)."""
+    if not verification:
+        return []
+    adopted = verification["adopted"]
+    if not adopted:
+        return ["- Adopted verification: none (observed candidates above are unadopted)"]
+    scope = f" relevant to {', '.join(verification['paths'])}" if verification["paths"] else ""
+    names = ", ".join(f"{item['kind']} `{item['name']}`" for item in adopted if item["relevant"])
+    line = (
+        f"- Adopted verification{scope}: {names or 'none'} "
+        f"({len(adopted)} declared; not executed by inspect)"
+    )
+    return [line]

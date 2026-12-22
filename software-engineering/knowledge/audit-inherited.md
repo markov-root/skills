@@ -205,6 +205,13 @@ When formally auditing, run a pass across each of these. Each maps to a deeper r
 
 ## Output of the Audit
 
+**Write findings down as you go.** Keep a durable running record of findings, their evidence and
+open questions in the audit document itself while the audit proceeds, not in the working session.
+A session can be compacted or lost; in one reported case an audit record was allocated early but
+its findings stayed in the session, and recovery after compaction lost supporting detail
+(skill-feedback note `fb-20260907T112630573987Z-fa0dec2f`). Checkpoint the record at each
+finished dimension.
+
 The audit produces artefacts, in roughly this priority:
 
 | Artefact                                                              | Purpose                            |

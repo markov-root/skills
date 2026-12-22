@@ -67,6 +67,6 @@ SPEC = CommandSpec(
         ),
         limitations=("a baseline is evidence, not implementation correctness",),
         next_commands=("engineering finish RUN_ID",),
-        references=("SKILL.md", "docs/CONTRACT.md"),
+        references=("SKILL.md", "docs/context/contract.md"),
     ),
 )

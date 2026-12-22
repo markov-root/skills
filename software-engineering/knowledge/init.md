@@ -182,7 +182,7 @@ a measurable target.
 - [ ] Set up version control. See [`git-and-versioning.md`](git-and-versioning.md) for commit / branching conventions.
 - [ ] Create `.env.example` with all config variables, per [`configuration.md`](configuration.md).
 - [ ] Choose or document the project's documentation roles, authority, indexes, and storage. Adopt
-      the [`documentation-structure`](documentation-structure.md) profile only when it fits.
+      the documentation skill's `knowledge/documentation-structure.md` profile only when it fits.
 - [ ] Implement the smallest working version of the core feature.
 - [ ] Do NOT apply any principle that doesn't solve a problem you HAVE. See [`principles.md`](principles.md) and [`contributing.md`](contributing.md) Section 3.
 - [ ] Preserve material experiments, rejected alternatives, and open questions in the project's
@@ -243,7 +243,7 @@ The knowledge library this document lives in covers each topic above in depth. R
 | Code review practice                   | [`code-review.md`](code-review.md)                         |
 | Version control hygiene                | [`git-and-versioning.md`](git-and-versioning.md)           |
 | Doc organisation                       | [`documentation.md`](documentation.md)                     |
-| Strategic roadmap shape                | [`roadmap.md`](roadmap.md)                                 |
+| Strategic roadmap shape                | the documentation skill's `knowledge/roadmap.md`           |
 | Taking over a codebase                 | [`audit-inherited.md`](audit-inherited.md)                 |
 
 ---

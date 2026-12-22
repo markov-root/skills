@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "v1/documentation-profile.schema.json",
+  "title": "Documentation profile",
+  "description": "A project-type profile selected by docs.profile in engineering.yaml. A profile is data: it selects among the role contracts the CLI ships, maps record roles to folders, and adds required frontmatter fields. It cannot define a new role contract.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "name",
+    "description",
+    "roles",
+    "folders",
+    "required_fields",
+    "defaults"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+    },
+    "description": { "type": "string", "minLength": 1 },
+    "roles": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/role" }
+    },
+    "roles_closed": {
+      "type": "boolean",
+      "default": false,
+      "description": "When true, a docs.currency.roles entry without a contract must be named after one of roles. When false (the default), any name is accepted, as software-engineering 0.13.5 did. A contract's role must be in roles either way."
+    },
+    "folders": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/record_role" },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+      }
+    },
+    "required_fields": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/role" },
+      "additionalProperties": {
+        "type": "array",
+        "uniqueItems": true,
+        "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" }
+      }
+    },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["docs_root", "metadata_key"],
+      "properties": {
+        "docs_root": { "type": "string", "minLength": 1 },
+        "metadata_key": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" }
+      }
+    }
+  },
+  "$defs": {
+    "record_role": {
+      "enum": ["task", "adr", "audit", "research", "lesson", "handoff", "plan"]
+    },
+    "role": {
+      "enum": [
+        "task",
+        "adr",
+        "audit",
+        "research",
+        "lesson",
+        "handoff",
+        "plan",
+        "specification",
+        "knowledge",
+        "reference",
+        "standard",
+        "guide",
+        "roadmap",
+        "changelog",
+        "runbook",
+        "index",
+        "template"
+      ]
+    }
+  }
+}

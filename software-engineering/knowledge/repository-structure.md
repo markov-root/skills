@@ -77,6 +77,11 @@ changed-file history, build graph, import cycles, ownership gaps, package conten
 navigation/task studies, or incident history. Do not reorganize solely because a folder tree looks
 untidy.
 
+**Heuristic:** Show a proposed layout as a tree down to file names, not directories alone, and mark
+each file as a hypothesis about the responsibility it will own. A directory-only proposal hides
+leaf responsibilities, so a reviewer cannot tell what will live where or whether two folders
+overlap.
+
 ## A Boundary Must Be More Than a Folder
 
 A useful module/package boundary has:
@@ -145,6 +150,19 @@ Barrel/re-export files can provide a stable public surface. They can also hide d
 inflate bundles, and make symbol provenance ambiguous. Use them deliberately and test the exported
 contract.
 
+**Project default:** In a command-line tool, map each command to its own module or folder first,
+and extract a shared module only when evidence shows two commands need the same behaviour. Shared
+layers built in advance tend to collect unrelated helpers.
+
+**Heuristic:** A self-contained artifact that is copied or installed as a folder is not a language
+package. A product-named package layer inside it (for example `scripts/<product>/`) adds a level
+with no ownership or packaging question to answer, unless a separately distributed library API
+needs that namespace. Solve import or loader isolation at the entry point instead.
+
+Keep authored normative guidance and a provenance register of external sources in separate places.
+They carry different authority: guidance says what to do, the register says where a claim came
+from and how current it is.
+
 ## Monorepositories
 
 A monorepo needs more than one root:
@@ -165,6 +183,9 @@ sibling's internal directory. Prevent dependency cycles mechanically.
 Git stores snapshots and detects renames heuristically; `git mv` is convenient but does not create a
 special history record. Keep structural moves separate from semantic edits when practical so review
 and rename detection remain intelligible.
+
+Settle semantic ownership and the decomposition into capability domains before moving folders.
+Moving first and deciding ownership afterwards produces a second migration.
 
 Before moving:
 

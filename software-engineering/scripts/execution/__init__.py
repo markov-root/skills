@@ -1,6 +1,7 @@
 """Bounded subprocess execution and executable identity."""
 
 from .process import (
+    HARDENED_GIT,
     ExecutableIdentity,
     ProcessResult,
     inspect_executable,
@@ -9,6 +10,7 @@ from .process import (
 )
 
 __all__ = (
+    "HARDENED_GIT",
     "ExecutableIdentity",
     "ProcessResult",
     "inspect_executable",

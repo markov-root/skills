@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from ..errors import LifecycleError
 from ..reviewers.semantic import (
     ReviewCitation,
     ReviewDismissal,
@@ -36,10 +37,6 @@ CHECK_STATES = {
     "skipped",
     "not_applicable",
 }
-
-
-class LifecycleError(ValueError):
-    """A lifecycle run is invalid, incomplete, or immutable."""
 
 
 @dataclass(frozen=True)
@@ -169,6 +166,58 @@ class FinishRecord:
     residual_risks: tuple[str, ...]
     created_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
     schema_version: int = SCHEMA_VERSION
+
+
+LATE_APPLICABLE_REASON = "became applicable after verification subprocesses ran"
+
+
+@dataclass(frozen=True)
+class FinishReason:
+    """One cause of a non-passing finish status, derived from the sealed record."""
+
+    code: str
+    detail: str
+
+
+def finish_reasons(record: FinishRecord) -> tuple[FinishReason, ...]:
+    """Why a sealed finish record did not pass, in the order finish weighs them.
+
+    Derived only from the record, so a fresh finish and a later re-query explain the same
+    record the same way. An empty tuple means nothing blocks the run; advisories still appear
+    under residual risks.
+    """
+    reasons: list[FinishReason] = []
+    if record.approvals_required:
+        reasons.append(FinishReason("approval_required", ", ".join(record.approvals_required)))
+    failed = tuple(item.name for item in record.checks if item.status in {"failed", "timed_out"})
+    if failed:
+        reasons.append(FinishReason("check_failed", ", ".join(failed)))
+    if record.validations:
+        reasons.append(FinishReason("validation_findings", f"{len(record.validations)} finding(s)"))
+    if record.unexpected_paths:
+        reasons.append(FinishReason("unexpected_paths", ", ".join(record.unexpected_paths)))
+    if record.scope_expansions:
+        reasons.append(FinishReason("scope_expansion", ", ".join(record.scope_expansions)))
+    late = tuple(item.name for item in record.check_plans if item.reason == LATE_APPLICABLE_REASON)
+    if late:
+        reasons.append(FinishReason("late_applicable_checks", ", ".join(late)))
+    verdicts = {(item.reviewer, item.profile): item for item in record.reviews}
+    blocking = tuple(
+        f"{plan.reviewer}/{plan.profile}"
+        for plan in record.review_plans
+        if plan.blocking
+        and plan.selected
+        and (
+            plan.status != "completed"
+            or getattr(verdicts.get((plan.reviewer, plan.profile)), "verdict", None) != "pass"
+        )
+    )
+    if blocking:
+        reasons.append(FinishReason("blocking_review", ", ".join(blocking)))
+    unavailable = tuple(item.name for item in record.checks if item.status == "unavailable")
+    if unavailable:
+        reasons.append(FinishReason("check_unavailable", ", ".join(unavailable)))
+    return tuple(reasons)
 
 
 def write_start_bundle(

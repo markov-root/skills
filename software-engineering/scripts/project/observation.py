@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from ..execution import resolve_executable
-from ..policy.manifest import Manifest, ManifestError, ManifestV2, load_manifest
+from ..policy.manifest import Manifest, ManifestError, load_manifest
 from ..policy.path_matching import matches_any
 from .classifier import BUILTINS
 from .health import CI_PATTERNS
@@ -101,28 +101,6 @@ def _missing_concrete_paths(manifest: Manifest, root: Path) -> list[dict[str, An
     for declaration in manifest.fitness:
         for reference in declaration.references:
             record("fitness.references", declaration.name, reference, "file")
-    if manifest.docs.currency is not None:
-        if isinstance(manifest, ManifestV2):
-            for role in manifest.docs.currency.roles:
-                record(
-                    "docs.currency.roles.index",
-                    role.name,
-                    role.index,
-                    "file",
-                    project="global",
-                )
-            for scope in manifest.document_projects.projects:
-                for role in scope.currency.roles:
-                    record(
-                        "docs.currency.roles.index",
-                        role.name,
-                        role.index,
-                        "file",
-                        project=scope.id,
-                    )
-        else:
-            for role in manifest.docs.currency.roles:
-                record("docs.currency.roles.index", role.name, role.index, "file")
     for document in manifest.project.documents:
         record("project.documents", None, document, "file")
     return findings[:MAX_LIST]
@@ -217,3 +195,73 @@ def _available_command(executable: str, root: Path, cwd_name: str) -> str | None
     return (
         executable if resolve_executable(executable, root=root, cwd=cwd_name) is not None else None
     )
+
+
+def verification_observation(
+    manifest_path: Path | None,
+    paths: tuple[str, ...],
+    command_candidates: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """The project's own verification, labelled adopted or observed, never executed (0147).
+
+    Adopted checks and fitness functions come from a valid manifest; with ``paths`` each is marked
+    relevant when one of its ``applies_to`` globs matches (an empty ``applies_to`` applies to
+    every path). Observed entry points are the unadopted command candidates.
+    """
+    adopted: list[dict[str, Any]] = []
+    manifest: Manifest | None = None
+    if manifest_path is not None:
+        try:
+            manifest = load_manifest(manifest_path)
+        except ManifestError:
+            manifest = None
+    if manifest is not None:
+        for name, check in sorted(manifest.checks.items()):
+            matched = _matched(paths, check.applies_to)
+            adopted.append(
+                {
+                    "kind": "check",
+                    "name": name,
+                    "applies_to": list(check.applies_to),
+                    "relevant": bool(matched) if paths else True,
+                    "matched_paths": matched[:MAX_LIST],
+                }
+            )
+        for item in manifest.fitness:
+            patterns = item.applies_to or manifest.checks[item.check].applies_to
+            matched = _matched(paths, patterns)
+            adopted.append(
+                {
+                    "kind": "fitness",
+                    "name": item.name,
+                    "check": item.check,
+                    "applies_to": list(patterns),
+                    "relevant": bool(matched) if paths else True,
+                    "matched_paths": matched[:MAX_LIST],
+                }
+            )
+    observed = [
+        {
+            "name": item["name"],
+            "command": item["command"],
+            "source": item["source"],
+            "adopted": False,
+        }
+        for item in command_candidates
+    ]
+    return {
+        "paths": list(paths),
+        "manifest_status": "valid"
+        if manifest is not None
+        else ("absent" if manifest_path is None else "invalid"),
+        "adopted": adopted[:MAX_LIST],
+        "relevant": [item["name"] for item in adopted if item["relevant"]][:MAX_LIST],
+        "observed": observed[:MAX_LIST],
+        "executed": False,
+    }
+
+
+def _matched(paths: tuple[str, ...], patterns: tuple[str, ...]) -> list[str]:
+    if not patterns:
+        return list(paths)
+    return [path for path in paths if matches_any(path, patterns)]

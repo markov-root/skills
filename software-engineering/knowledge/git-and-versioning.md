@@ -144,6 +144,12 @@ other review surface. Select review and check requirements by risk, team size, a
 - Protect release/trunk branches to the degree the project's consequence and team model require.
   Direct pushes, review count, and required checks are explicit repository policy rather than a
   universal workflow.
+- **Integrate away from a live checkout.** When a checkout is also what runs (a router, a
+  scheduled timer, or an installed CLI executes it), do not merge or cherry-pick other branches
+  into it directly. Integrate in a separate worktree, verify there, and fast-forward the live
+  checkout only after verification passes. A cherry-pick conflict in a live checkout once left an
+  executed CLI broken until it was repaired (skill-feedback note
+  `fb-20261121T045250203903Z-422ed2df`).
 
 ---
 
@@ -195,7 +201,7 @@ falsely suggests content is gone:
   coordinated, destructive operation). Treat "I deleted it" as "I deleted it from the current tree."
 - An exposed secret (credential, token, key) committed by accident requires rotation first; other
   sensitive material is handled per its policy. History reduction is secondary and coordinated (see
-  the hygiene section in [documentation structure](documentation-structure.md)).
+  the hygiene section in documentation structure (the documentation skill's `knowledge/documentation-structure.md`)).
 - What Git tracks is also not what a release ships: exports are declared separately (see
   [release engineering](release-engineering.md)).
 

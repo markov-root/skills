@@ -77,7 +77,7 @@ not reintroduce a single per-machine installer that owns skill placement _and_ M
 the retired Skill Manager (`skill.toml`, `skill install`/`sync`/`doctor`) conflated them.
 
 > **Caveat — Prime Agent is not an MCPM client, and config alone is insufficient.** `mcpm client
-> edit` writes to a fixed client set (Claude Code, Codex CLI, OpenCode, Continue, Goose, Windsurf,
+edit` writes to a fixed client set (Claude Code, Codex CLI, OpenCode, Continue, Goose, Windsurf,
 > …); Prime Agent is not one of them (verified with MCPM 2.15.0 and Prime Agent 0.7.2 on
 > 2026-08-17). Prime Agent deliberately exposes MCP through Python-backed skills, not native agent
 > tools. Its documented `McpIntegration` path currently supports only streamable-HTTP endpoints;
@@ -164,137 +164,16 @@ disambiguation. Write them to be _mutually exclusive_, not just individually acc
 
 ---
 
-## The Tool-Backed Pattern (the heart of this doc)
+## The Tool-Backed Pattern → `cli-engineering`
 
-You have a library/CLI in a repository that you and other agents improve
-continuously. You want any agent to invoke it as a skill. Six practices, learned the hard way:
-
-### 1. Repository-canonical source + one distribution plane (zero drift)
-
-Keep the skill text **and** its capability (`scripts/`, plus any optional PATH adapter) _in the repo_,
-versioned and reviewed with the code. There is exactly **one** discoverable `SKILL.md` per canonical
-skill name, and it is the source of truth. Distribute it with the Vercel `skills` CLI:
-
-```bash
-DISABLE_TELEMETRY=1 npx skills add <source> --skill foo   # <source> is a local path or Git URL
-```
-
-`skills add` resolves the source and places the folder into each harness's discovery location as a
-copy and/or symlink. Editing the canonical folder is the single edit point; re-running `skills add`
-reconciles the placed copies so none silently diverge. Do not hand-maintain a second copy under a
-harness directory. (Folder distribution is Vercel `skills`; MCP provisioning is MCPM. The retired
-Skill Manager — `skill.toml`, `skill install`/`sync`/`doctor` — is not used.)
-
-### 2. A wrapper decouples _how it's invoked_ from _how it's built_
-
-The **portable** invocation the skill declares is skill-relative (e.g. `uv run --script
-scripts/command.py …`), so a placed copy runs from any harness location. An optional thin PATH
-adapter is a convenience on top of that, not the contract — it just spares agents from knowing a
-source file or environment manager. This is a Python/uv development example, not a portable
-requirement:
-
-```bash
-#!/usr/bin/env bash
-export FOO_HOME="${FOO_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/foo}"
-exec uv run --project /abs/path/to/repo foo "$@"
-```
-
-`uv run --project` can bind a Python development command to its live checkout and lockfile. Startup
-cost and synchronization behavior depend on version/environment; measure them. Other ecosystems
-should use their native reproducible development entry point.
-
-### 3. `uv run --project` (live) vs `uv tool install` (snapshot) — pick by lifecycle
-
-| Mechanism                    | Tracks source                           | Best for                                |
-| ---------------------------- | --------------------------------------- | --------------------------------------- |
-| wrapper → `uv run --project` | **live**, self-healing                  | a tool under active/agentic development |
-| `uv tool install`            | **snapshot** at install                 | a stable tool you rarely change         |
-| `uv tool install -e`         | live source, snapshot deps/entry-points | mostly-stable, occasional edits         |
-
-**Rule:** While the package is being restructured, choose the live mechanism. A snapshot install during
-a refactor means agents silently run stale code, or you must remember to reinstall — the exact drift
-you're trying to avoid. (This bit us; a mid-refactor `uv tool install` would have shipped a moved-file
-package that no longer matched.)
-
-### 4. The skill teaches the STABLE CONTRACT, not the internals
-
-Draw an explicit line between:
-
-- **The contract** — commands, the project/output layout, the result shape. Agents depend on this.
-- **The internals** — config knobs, algorithm choices, module layout. In flux.
-
-Tell agents to use the contract and **not** hand-author the volatile parts ("name a profile; do not
-write the `plan:`/`aggregator:` blocks — those are still evolving"). This is what lets you refactor the
-library aggressively without breaking consumers.
-
-Frame the contract as **stable, not frozen**: changed _deliberately_, as a considered Pareto
-improvement for every consumer, never casually. That phrasing (in the skill body and [CONTRIBUTING](contributing.md))
-sets the right expectation — dependable, but improvable. See [API_DESIGN](api-design.md) on versioning a contract.
-
-### 5. Make the tool self-describing; use progressive disclosure
-
-The skill should _bootstrap the agent to self-serve_, not contain everything:
-
-- a `contract`/`--help` command that prints the full I/O contract;
-- **structured, inspectable outputs** (JSON, a predictable run-dir tree) an agent can read without you;
-- a `status`/`list` + `show` pair for discovery.
-
-Then the `SKILL.md` body can stay short: the invocation, how to read the result, the safety guarantees,
-and a pointer to `foo contract`/`foo -h` for the rest.
-
-### 6. Safety and operability BEFORE exposure
-
-An agent will launch your tool and walk away. Before you expose it, guarantee ([SECURITY](security.md),
-[ERROR_HANDLING](error-handling.md), [OBSERVABILITY](observability.md)):
-
-- **Do not spend money or forward credentials outside declared authority.** Allowlist required
-  environment/capabilities, separate credential domains, and gate metered paths behind explicit
-  policy/consent. Blindly stripping variables can also break an authorized contract.
-- **Park, don't crash, on a recoverable limit.** A quota/rate hit should write a resumable marker and
-  exit cleanly with a "resume with X" message, not a traceback — and resume must not re-charge
-  completed work.
-- **Define partial/failure semantics.** Quorum, fail-fast, best-effort, compensation, or pause/resume
-  are task-specific; never convert a missing required contribution into unqualified success.
-- **Version status and output contracts.** Exit codes plus structured states let orchestration
-  branch, but their values are capability-specific and need compatibility/migration policy.
-
-**Rule:** The skill is only as trustworthy as its worst unattended failure. Do the safety work as the
-_gate_ before publishing the skill, not after.
-
----
-
-## Dev-Loop Pattern ≠ Distribution Pattern
-
-**This is the caveat that catches people.** The repository-canonical + live `uv run --project
-<configured path>` setup is optimized for agents iterating on one machine. It **cannot ship**:
-another machine has no `/path/to/foo`. When you publish through a public distribution target, the
-shape flips:
-
-| Aspect       | Dev loop (your machine)                    | Distributed (public)                                   |
-| ------------ | ------------------------------------------ | ------------------------------------------------------ |
-| Tool install | `uv run --project <live repo>` via wrapper | `uv tool install foo` / `pipx` / PyPI — a real release |
-| Skill files  | symlink to live repo                       | self-contained skill dir (no symlinks, no local paths) |
-| Invocation   | wrapper on PATH pointing at your checkout  | the tool's installed command name, assumed on PATH     |
-| Repo path    | hardcoded, fine                            | must not exist — resolve dynamically or via config     |
-
-**Rule:** Design the `SKILL.md` so only the **install stanza** differs between the two modes; keep the
-usage/contract sections identical. Then publishing is a packaging change, not a rewrite.
-
----
-
-## Data & Output Conventions (multi-agent)
-
-If several agents produce and consume the tool's outputs:
-
-- **One discoverable per-skill state root** using the platform convention (for example XDG
-  state/data directories) and an explicit override. Separate users, projects, tenants, and runs
-  where confidentiality, retention, collision, or concurrent writers require it.
-- **Self-describing artifacts** — each output records what produced it (inputs, version, config) so a
-  different agent can interpret it without the run context. See [DATA](data.md), [OBSERVABILITY](observability.md).
-- **Discovery commands** (`status`, `show <id>`) over the home, so agents find each other's outputs.
-- Keep durable runtime outputs out of arbitrary checkouts unless the repository owns the artifact.
-  Validate containment, symlinks, permissions, atomic publication, unique IDs, locking/concurrent
-  writers, quotas, cleanup, and untrusted artifact parsing.
+The CLI half of a tool-backed skill (one canonical source and distribution plane, the wrapper over
+the build, live versus snapshot installs, teaching the stable contract, self-description, safety
+before exposure, development versus published shape, and shared output conventions) moved to the
+**`cli-engineering`** skill under portfolio ADR 0008 (decision D8, one home for CLI rules). Read its
+`knowledge/tool-backed-skills.md` for that pattern, and its other knowledge files for the `--json`
+envelope, exit codes and control states, `explain`/`doctor`, preview-by-default, XDG state, run
+records, Feedback instrumentation and the `assets/cli.json` schema. This file keeps the skill-text
+side: triggering, anatomy, portability, the capability contract and the checklists below.
 
 ---
 
@@ -410,6 +289,8 @@ The tool's own unit tests are necessary but **not sufficient** — they don't ex
   that a "harmless" refactor changed the thing agents depend on.
 - **Eval the description's triggering** (does the skill fire on the intended prompts, and _not_ on
   neighbours?) — the harness's skill tooling (`skill-creator` in Claude Code) does this.
+- **Check the CLI side with `cli-engineering`**: its installed-artifact smoke manifest (hygiene R3),
+  documented-surface check (R4) and house-style lint.
 
 ---
 

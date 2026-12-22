@@ -116,7 +116,7 @@ Ignore state alone establishes no exclusion — an explicit export exclusion doe
 boundary also states *intended* membership, not proof of delivery: verify the actual built
 artifact against the declaration before claiming what shipped. Git tracking and history mechanics
 are covered in [git and versioning](git-and-versioning.md); the audience judgment for
-contributor-facing records in [documentation structure](documentation-structure.md).
+contributor-facing records in documentation structure (the documentation skill's `knowledge/documentation-structure.md`).
 
 Counterexamples: a container image built from a context that swept credentials first; a package
 that accidentally publishes internal operational notes because it ships its whole source tree;
@@ -199,6 +199,10 @@ service with no live traffic may use job completion and output reconciliation as
 **Heuristic:** CLI compatibility is often broken by text changes that look harmless. Human-readable
 output may still be a machine contract when users parse it. Counterexample: an explicitly documented
 interactive-only progress message can change without a compatibility promise.
+
+For an agent-facing CLI, the `cli-engineering` skill owns the exit codes, the `--json` envelope and
+the installed-artifact smoke manifest (its `knowledge/exit-codes.md`, `knowledge/json-envelope.md`
+and `knowledge/cli-json-contract.md`).
 
 ### Application Release
 

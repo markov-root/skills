@@ -6,16 +6,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from ..documents.contracts import GENERIC_ROLES
-from ..documents.markdown import DocFinding
-from ..documents.validation import (
-    expand_markdown_paths,
-    scan_typed_documents,
-    validate_adopted_documents,
-    validate_documents,
-)
-from ..policy.document_paths import DocumentContainment
-from ..policy.manifest import Manifest, ManifestV2
+from ..policy.manifest import Manifest
 from ..project.discovery import discover_instructions, discover_project
 from ..project.health import (
     inspect_ci_coverage,
@@ -25,6 +16,7 @@ from ..project.health import (
     inspect_reviewer_health,
 )
 from .artifact import artifact_identity
+from .documentation import INSTALL_HINT, docs_configured, run_documentation_check
 from .fitness import from_manifest as fitness_from_manifest
 from .fitness import validate_fitness
 from .generated import from_manifest as generated_from_manifest
@@ -122,37 +114,8 @@ def diagnose(root: Path, manifest: Manifest, start: str | Path, *, ci: bool) -> 
                     True,
                 )
             )
-    doc_paths = expand_markdown_paths(root, manifest.docs.include or ("**/*.md",))
-    if manifest.docs.include and not doc_paths:
-        groups["docs"].append(
-            Finding(
-                "docs.no-files",
-                "warning",
-                f"docs.include matched no files: {list(manifest.docs.include)!r}",
-                "documentation policy cannot validate an empty accidental selection",
-                "correct docs.include or remove the declaration if not applicable",
-                True,
-            )
-        )
-    if isinstance(manifest, ManifestV2):
-        _diagnose_v2_documents(groups["docs"], root, manifest, doc_paths)
-    else:
-        for issue in validate_documents(root, manifest.docs, doc_paths):
-            severe = issue.code in {"unsafe-link", "forbidden-syntax"}
-            groups["docs"].append(
-                Finding(
-                    f"docs.{issue.code}",
-                    getattr(issue, "severity", "error" if severe else "warning"),
-                    f"{issue.path}:{issue.line}: {issue.message}",
-                    getattr(
-                        issue,
-                        "rationale",
-                        "declared documentation must remain navigable and structurally current",
-                    ),
-                    getattr(issue, "repair", "repair the referenced documentation finding"),
-                    getattr(issue, "ci_blocking", True),
-                )
-            )
+    if docs_configured(manifest.raw):
+        _diagnose_documentation(groups["docs"], root)
     if not manifest.checks:
         groups["policy"].append(
             Finding(
@@ -170,78 +133,45 @@ def diagnose(root: Path, manifest: Manifest, start: str | Path, *, ci: bool) -> 
     )
 
 
-def _diagnose_v2_documents(
-    findings: list[Finding],
-    root: Path,
-    manifest: ManifestV2,
-    doc_paths: Sequence[str],
-) -> None:
-    repository_root = root.resolve()
-    if repository_root != manifest.path.parent.resolve():
-        raise AssertionError("manifest-v2 doctor root must remain the manifest repository root")
-    global_containment = DocumentContainment.for_global(repository_root)
-    global_scan = scan_typed_documents(
-        repository_root,
-        manifest.docs.currency,
-        containment=global_containment,
-    )
-    _append_v2_doc_findings(
-        findings,
-        validate_documents(
-            repository_root,
-            manifest.docs,
-            doc_paths,
-            containment=global_containment,
-            typed_scan=global_scan,
-        ),
-        project="global",
-    )
-    global_identities = frozenset(
-        f"{record.metadata['role']}:{record.metadata['id']}"
-        for record in global_scan.records
-        if record.metadata.get("role") in GENERIC_ROLES
-    )
-    for scope in manifest.document_projects.projects:
-        containment = DocumentContainment.for_scope(repository_root, scope)
-        scan = scan_typed_documents(
-            repository_root,
-            scope.currency,
-            containment=containment,
-            extra_known_identities=global_identities,
+def _diagnose_documentation(findings: list[Finding], root: Path) -> None:
+    """Report documentation health from `documentation check --json` (ADR 0008 D6)."""
+    run = run_documentation_check(root)
+    if run.state == "skipped":
+        findings.append(
+            Finding(
+                "docs.skipped",
+                "error",
+                run.reason,
+                "the manifest declares documentation, but no documentation validation ran",
+                INSTALL_HINT,
+                True,
+            )
         )
-        _append_v2_doc_findings(
-            findings,
-            validate_adopted_documents(
-                repository_root,
-                scope.currency,
-                containment=containment,
-                extra_known_identities=global_identities,
-                typed_scan=scan,
-            ),
-            project=scope.id,
+        return
+    if run.state != "ran":
+        findings.append(
+            Finding(
+                "docs.documentation-failed",
+                "error",
+                run.reason,
+                "documentation validation did not produce a usable result",
+                "run `documentation check --json` and repair the reported problem",
+                True,
+            )
         )
-
-
-def _append_v2_doc_findings(
-    findings: list[Finding],
-    issues: Iterable[DocFinding],
-    *,
-    project: str,
-) -> None:
-    for issue in issues:
-        severe = issue.code in {"unsafe-link", "forbidden-syntax"}
+        return
+    for issue in run.findings:
+        location = f"{issue.path}:{issue.line}" if issue.line is not None else issue.path
+        if issue.project is not None:
+            location = f"project={issue.project}: {location}"
         findings.append(
             Finding(
                 f"docs.{issue.code}",
-                getattr(issue, "severity", "error" if severe else "warning"),
-                f"project={project}: {issue.path}:{issue.line}: {issue.message}",
-                getattr(
-                    issue,
-                    "rationale",
-                    "declared documentation must remain navigable and structurally current",
-                ),
-                getattr(issue, "repair", "repair the referenced documentation finding"),
-                getattr(issue, "ci_blocking", True),
+                issue.severity,
+                f"{location}: {issue.message}",
+                issue.rationale,
+                issue.repair,
+                issue.ci_blocking,
             )
         )
 

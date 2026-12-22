@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "source": "documentation skill: the one definition of what each document role holds and never holds (task 0033). SKILL.md's role table, `roles`, `new` and `backfill` are generated from this file.",
+  "missing_role_rule": "When the role the content needs is not adopted, adopt that role or record the work as a task; never file it under another role.",
+  "roles": {
+    "task": {
+      "kind": "record",
+      "holds": "One bounded unit of work: problem, scope, acceptance criteria, state and completion evidence.",
+      "never_holds": "A decision's rationale, a multi-step plan across tasks, or current specification."
+    },
+    "adr": {
+      "kind": "record",
+      "holds": "One consequential decision: context, the chosen option, consequences and rejected alternatives.",
+      "never_holds": "A migration plan, step list, task table or schedule, or options with none chosen."
+    },
+    "audit": {
+      "kind": "record",
+      "holds": "A dated, bounded inspection: objective, scope, method, and findings kept apart from recommendations.",
+      "never_holds": "The fixes themselves or work tracking; work it surfaces goes to tasks."
+    },
+    "research": {
+      "kind": "record",
+      "holds": "A decision-relevant question answered by a stated method, dated sources and bounded uncertainty.",
+      "never_holds": "The decision itself (an ADR) or the follow-up work (tasks)."
+    },
+    "lesson": {
+      "kind": "record",
+      "holds": "A reusable inference drawn from experience, with provenance and stated scope.",
+      "never_holds": "A session log, incident timeline or to-do list."
+    },
+    "handoff": {
+      "kind": "record",
+      "holds": "Temporary continuation state for one work boundary: where things stand and what to do next.",
+      "never_holds": "Durable decisions, lessons or specifications; move those to their own roles."
+    },
+    "plan": {
+      "kind": "record",
+      "holds": "How to carry out complex work: objective, ordered steps and an append-only progress log.",
+      "never_holds": "The architectural decision behind it (an ADR) or per-unit acceptance evidence (tasks)."
+    },
+    "specification": {
+      "kind": "living",
+      "holds": "Current required behaviour, qualities and failure semantics, kept true with each change.",
+      "never_holds": "How it came to be, open work, or decisions still being argued."
+    },
+    "knowledge": {
+      "kind": "living",
+      "holds": "Reusable vocabulary, trade-offs and explanatory synthesis on a topic.",
+      "never_holds": "Project policy, dated observations or decisions."
+    },
+    "reference": {
+      "kind": "living",
+      "holds": "Precise lookup facts (interfaces, options, schemas, names) against a declared canonical source.",
+      "never_holds": "Tutorials, rationale or opinion."
+    },
+    "standard": {
+      "kind": "living",
+      "holds": "Adjudicable rules a bounded population of work is held to, and how conformance is checked.",
+      "never_holds": "The decision that set the rule (an ADR) or how-to steps (a guide)."
+    },
+    "guide": {
+      "kind": "living",
+      "holds": "Steps that lead a defined reader to a defined outcome.",
+      "never_holds": "Exhaustive reference, decision rationale or work tracking."
+    },
+    "roadmap": {
+      "kind": "living",
+      "holds": "Direction: sequenced intended outcomes, dependencies and calibrated commitment.",
+      "never_holds": "A dated feature queue with owners; that is tasks or a plan."
+    },
+    "changelog": {
+      "kind": "living",
+      "holds": "What materially changed in each release and what its readers must do.",
+      "never_holds": "Commit logs, work in progress or design rationale."
+    },
+    "runbook": {
+      "kind": "living",
+      "holds": "A closed-loop operational procedure for a recognizable condition: trigger, steps, verification, rollback.",
+      "never_holds": "Design rationale or a one-time migration plan."
+    },
+    "index": {
+      "kind": "meta",
+      "holds": "A complete, current map of a scoped record population with summaries and state.",
+      "never_holds": "Authoritative content of its own; the linked record wins."
+    },
+    "template": {
+      "kind": "meta",
+      "holds": "The skeleton and authoring prompts for new documents of one role.",
+      "never_holds": "A real instance's content."
+    }
+  }
+}

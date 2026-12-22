@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import time
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -19,6 +21,7 @@ from ..models import (
     fingerprint,
     reportable_path,
     safe_path,
+    scanner_config_disclosure,
 )
 from ..tooling import tool_evidence
 
@@ -192,6 +195,162 @@ def _unavailable(
     )
 
 
+# Lockfiles and manifests OSV-Scanner reads as package sources.
+OSV_SUPPORTED_SOURCES = frozenset(
+    {
+        "requirements.txt",
+        "Pipfile.lock",
+        "poetry.lock",
+        "pdm.lock",
+        "uv.lock",
+        "pylock.toml",
+        "package-lock.json",
+        "npm-shrinkwrap.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "bun.lock",
+        "Cargo.lock",
+        "go.mod",
+        "Gemfile.lock",
+        "gems.locked",
+        "composer.lock",
+        "pom.xml",
+        "gradle.lockfile",
+        "buildscript-gradle.lockfile",
+        "verification-metadata.xml",
+        "mix.lock",
+        "pubspec.lock",
+        "renv.lock",
+        "packages.lock.json",
+        "conan.lock",
+    }
+)
+# Files that declare dependencies OSV-Scanner may not read without a supported lockfile.
+DEPENDENCY_DECLARATIONS = frozenset(
+    {
+        "pyproject.toml",
+        "setup.py",
+        "setup.cfg",
+        "Pipfile",
+        "environment.yml",
+        "package.json",
+        "Cargo.toml",
+        "Gemfile",
+        "build.gradle",
+        "build.gradle.kts",
+        "composer.json",
+        "mix.exs",
+        "pubspec.yaml",
+        "DESCRIPTION",
+    }
+)
+_SKIPPED_DIRECTORIES = frozenset(
+    {".git", ".hg", ".svn", "node_modules", ".venv", "venv", "__pycache__", ".tox", ".engineering"}
+)
+MAX_DISCOVERY_FILES = 20_000
+MAX_INLINE_SCAN_BYTES = 65_536
+
+
+@dataclass(frozen=True)
+class DependencyInputs:
+    """What a bounded walk found that could carry dependencies (task 0104)."""
+
+    supported: tuple[str, ...]
+    declarations: tuple[str, ...]
+    inline_scripts: tuple[str, ...]
+    files_inspected: int
+    complete: bool
+
+    @property
+    def none_found(self) -> bool:
+        return self.complete and not (self.supported or self.declarations or self.inline_scripts)
+
+    def blockers(self) -> tuple[str, ...]:
+        """Why a zero-package result cannot be read as 'no dependencies'."""
+        reasons: list[str] = []
+        if not self.complete:
+            reasons.append("dependency-input discovery was incomplete")
+        if self.inline_scripts:
+            reasons.append(
+                "PEP 723 inline script dependencies are not read by OSV-Scanner: "
+                + ", ".join(self.inline_scripts[:5])
+            )
+        if self.declarations and not self.supported:
+            reasons.append(
+                "dependency declarations without a supported lockfile: "
+                + ", ".join(self.declarations[:5])
+            )
+        return tuple(reasons)
+
+
+def _has_inline_metadata(path: Path) -> bool | None:
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(MAX_INLINE_SCAN_BYTES)
+    except OSError:
+        return None
+    return b"# /// script" in head and b"dependencies" in head
+
+
+def discover_dependency_inputs(root: Path) -> DependencyInputs:
+    supported: list[str] = []
+    declarations: list[str] = []
+    inline: list[str] = []
+    inspected = 0
+    complete = True
+
+    def on_error(_error: OSError) -> None:
+        nonlocal complete
+        complete = False
+
+    for directory, names, filenames in os.walk(root, onerror=on_error, followlinks=False):
+        names[:] = sorted(name for name in names if name not in _SKIPPED_DIRECTORIES)
+        current = Path(directory)
+        for filename in sorted(filenames):
+            inspected += 1
+            if inspected > MAX_DISCOVERY_FILES:
+                return DependencyInputs(
+                    tuple(supported), tuple(declarations), tuple(inline), inspected - 1, False
+                )
+            relative = (current / filename).relative_to(root).as_posix()
+            if filename in OSV_SUPPORTED_SOURCES or (
+                filename.startswith("requirements") and filename.endswith(".txt")
+            ):
+                supported.append(relative)
+            elif filename in DEPENDENCY_DECLARATIONS:
+                declarations.append(relative)
+            elif filename.endswith(".py"):
+                found = _has_inline_metadata(current / filename)
+                if found is None:
+                    complete = False
+                elif found:
+                    inline.append(relative)
+    return DependencyInputs(
+        tuple(supported), tuple(declarations), tuple(inline), inspected, complete
+    )
+
+
+def _not_applicable(
+    started: float, tool: ToolEvidence, inputs: DependencyInputs
+) -> InspectionLayer:
+    return InspectionLayer(
+        "dependency-vulnerabilities",
+        "security",
+        "not_applicable",
+        True,
+        (f"bounded walk of {inputs.files_inspected} project file(s) for dependency inputs",),
+        (),
+        tool,
+        round((time.monotonic() - started) * 1000),
+        reason=(
+            "no dependency manifest, lockfile or inline script metadata was found in "
+            f"{inputs.files_inspected} inspected file(s)"
+        ),
+        limitations=("Vendored or copied third-party code without a manifest is not detected.",),
+        dependency_evidence=(_dependency_evidence(tool, status="not_applicable"),),
+    )
+
+
 def run_osv(root: Path, *, offline: bool) -> InspectionLayer:
     started = time.monotonic()
     tool = tool_evidence(
@@ -200,7 +359,11 @@ def run_osv(root: Path, *, offline: bool) -> InspectionLayer:
         network="none" if offline else "required",
         root=root,
     )
+    inputs = discover_dependency_inputs(root)
     if tool.executable is None:
+        if inputs.none_found:
+            # Task 0104 AC-1: positively established absence needs no scanner.
+            return _not_applicable(started, tool, inputs)
         return _unavailable(
             started,
             tool,
@@ -279,6 +442,15 @@ def run_osv(root: Path, *, offline: bool) -> InspectionLayer:
             )
     if error:
         return _unavailable(started, tool, error)
+    if package_count == 0 and not truncated and inputs.blockers():
+        # Task 0104 AC-2: zero packages read is not zero dependencies when inputs exist that the
+        # scanner does not read, or discovery could not see the whole tree.
+        return _unavailable(
+            started,
+            tool,
+            "OSV-Scanner read no packages, but " + "; ".join(inputs.blockers()),
+            limitations=("Dependency coverage is unknown, not empty.",),
+        )
     status = (
         "unavailable"
         if truncated
@@ -310,6 +482,7 @@ def run_osv(root: Path, *, offline: bool) -> InspectionLayer:
         limitations=(
             "Only dependencies represented by OSV-Scanner-supported artifacts were checked.",
             "Database absence is not proof that a dependency is safe.",
+            *scanner_config_disclosure(root, ("osv-scanner.toml",), "OSV-Scanner"),
         ),
         dependency_evidence=(evidence,),
     )

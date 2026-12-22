@@ -67,9 +67,13 @@ SPEC = CommandSpec(
         ("implementation for a started run is ready for verification",),
         ("no compatible start record exists",),
         effects=DECLARED_EXECUTION,
-        evidence=("sealed final.json", "scope expansion, checks, findings, and residual risks"),
+        evidence=(
+            "sealed final.json",
+            "outcome status with the reason codes for a non-passing exit",
+            "scope expansion, checks, findings, and residual risks",
+        ),
         limitations=("deterministic checks do not replace semantic or causal review",),
         next_commands=("engineering doctor --json",),
-        references=("SKILL.md", "docs/CONTRACT.md"),
+        references=("SKILL.md", "docs/context/contract.md"),
     ),
 )

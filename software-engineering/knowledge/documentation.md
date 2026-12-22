@@ -60,7 +60,7 @@ explicit rather than relabelling them as tutorials, how-tos, reference, or expla
 
 ## An Adoptable Repository Documentation Profile
 
-[`documentation-structure.md`](documentation-structure.md) defines an opt-in profile for document
+the documentation skill's `knowledge/documentation-structure.md` defines an opt-in profile for document
 roles, authority, currency, sources, and cross-linking. The following tree is an example, not a
 universal standard:
 
@@ -106,7 +106,7 @@ a universal conflict rule:
   the project should still decide whether to preserve or change it.
 
 Use the role matrix in
-[`documentation-structure.md`](documentation-structure.md#authority-before-location). Record which
+the documentation skill's `knowledge/documentation-structure.md#authority-before-location`. Record which
 artifact owns current intent, which records are historical, how supersession works, and what event
 requires review.
 

@@ -245,7 +245,9 @@ contract when duplication matters; not every POST universally needs a key.
 error discriminant plus safe human context. A typed library may use its language's result/error
 model; a CLI may use documented exit codes and stderr; a batch format may emit per-record findings.
 The common invariant is that callers can distinguish the states for which they take different
-actions without parsing incidental prose.
+actions without parsing incidental prose. For an agent-facing CLI, the exit codes and the `--json`
+envelope are specified by the `cli-engineering` skill (`knowledge/exit-codes.md`,
+`knowledge/json-envelope.md`).
 
 Bad:
 

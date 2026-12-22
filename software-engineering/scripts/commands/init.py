@@ -70,6 +70,6 @@ SPEC = CommandSpec(
             "it never overwrites an existing manifest and validates before writing",
         ),
         next_commands=("engineering suggest-manifest --markdown", "engineering inspect"),
-        references=("docs/CONTRACT.md",),
+        references=("docs/context/contract.md",),
     ),
 )

@@ -16,6 +16,7 @@ from ..resources import schema_path, skill_root
 
 MAX_FILES = 128
 MAX_FRONTMATTER_BYTES = 16_384
+INDEX_NAME = "index.md"
 INDEX_HEADER = "# Engineering knowledge index"
 SENTENCE_BREAK = re.compile(r"[.!?]\s+\S")
 SOURCE_GROUP = re.compile(r"^src-[a-z][a-z0-9-]{1,79}$")
@@ -63,9 +64,9 @@ class Finding:
 
 def _schema(root: Path | None = None) -> dict[str, Any]:
     path = (
-        root / "assets" / "schemas" / "knowledge-v1.schema.json"
+        root / "assets" / "schemas" / "v1" / "knowledge.schema.json"
         if root is not None
-        else schema_path("knowledge-v1.schema.json")
+        else schema_path("v1/knowledge.schema.json")
     )
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
@@ -108,7 +109,7 @@ def scan_corpus(
     root: Path | None = None,
 ) -> tuple[tuple[KnowledgeRecord, ...], tuple[Finding, ...]]:
     base = (root or skill_root()) / "knowledge"
-    paths = sorted(path for path in base.glob("*.md") if path.name != "INDEX.md")
+    paths = sorted(path for path in base.glob("*.md") if path.name != INDEX_NAME)
     findings: list[Finding] = []
     records: list[KnowledgeRecord] = []
     if len(paths) > MAX_FILES:
@@ -212,11 +213,11 @@ def validate_corpus(root: Path | None = None) -> tuple[Finding, ...]:
         )
     else:
         source_findings = _validate_sources(source_register, records)
-    index = base / "knowledge" / "INDEX.md"
+    index = base / "knowledge" / INDEX_NAME
     expected = build_index(records)
     drift = ()
     if not index.is_file() or index.read_text(encoding="utf-8") != expected:
-        drift = (Finding("knowledge.index-drift", "knowledge/INDEX.md", "regenerate index"),)
+        drift = (Finding("knowledge.index-drift", f"knowledge/{INDEX_NAME}", "regenerate index"),)
     return (*findings, *source_findings, *drift)
 
 

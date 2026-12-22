@@ -6,21 +6,19 @@ import json
 from typing import Any
 
 from ..commands.contracts import Explanation
+from .registry import CATALOG_INTRO, CATALOG_TITLE, PROG
 
 
 def render_explanations(explanations: tuple[Explanation, ...], *, detailed: bool) -> str:
     if not detailed:
         lines = [
-            "# Engineering capability catalog",
+            f"# {CATALOG_TITLE}",
             "",
-            (
-                "Coding ability is not the capability boundary. These controls make work "
-                "repository-aware, repeatable, and evidence-bound."
-            ),
+            CATALOG_INTRO,
             "",
         ]
         lines.extend(f"- `{item.id}` — {item.purpose}" for item in explanations)
-        lines.extend(("", "Run `engineering explain IDENTIFIER` for the full contract."))
+        lines.extend(("", f"Run `{PROG} explain IDENTIFIER` for the full contract."))
         return "\n".join(lines)
     lines: list[str] = []
     for item in explanations:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -10,10 +11,11 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from ..execution import run_process
+from ..execution import HARDENED_GIT, run_process
 from ..policy.project_root import resolve_explicit_project_root
 from ..project.discovery import (
     DiscoveryError,
+    Instruction,
     ObservedProject,
     Project,
     discover_instructions,
@@ -26,6 +28,7 @@ from ..project.observation import (
     matched_paths,
     reviewer_observations,
     risk_observations,
+    verification_observation,
 )
 
 MAX_FILES = 10_000
@@ -110,7 +113,9 @@ def inspect_repository(
     *,
     global_agents: str | Path | None = None,
     exact_root: bool = False,
+    paths: tuple[str, ...] = (),
 ) -> dict[str, Any]:
+    enclosing_git_root: Path | None = None
     if exact_root:
         resolution = resolve_explicit_project_root(start)
         discovered = discover_observation_root(resolution.root)
@@ -119,6 +124,10 @@ def inspect_repository(
             if discovered.git_root is not None and discovered.git_root.resolve() == resolution.root
             else None
         )
+        if git_root is None and discovered.git_root is not None:
+            # Task 0158: the exact root sits inside a Git repository; report it as nested
+            # rather than as unversioned, without moving traversal to the enclosing root.
+            enclosing_git_root = discovered.git_root.resolve()
         manifest = resolution.root / "engineering.yaml"
         observed = ObservedProject(
             resolution.root,
@@ -141,11 +150,16 @@ def inspect_repository(
         observed.git_root,
         start,
         global_agents=global_agents,
+        enclosing_git_root=enclosing_git_root,
     )
-    git = _git_facts(root, observed.git_root)
+    git = _git_facts(root, observed.git_root or enclosing_git_root)
+    if enclosing_git_root is not None:
+        git["git_root"] = str(enclosing_git_root)
+        git["nested"] = True
     languages, package_managers = _language_and_package_facts(relative_files)
     workspaces = _workspace_facts(root, files)
     commands = _command_candidates(root, files)
+    verification = verification_observation(observed.manifest, tuple(paths), commands["items"])
     artifacts = {
         name: matched_paths(relative_files, patterns)
         for name, patterns in ARTIFACT_PATTERNS.items()
@@ -158,7 +172,7 @@ def inspect_repository(
         "root": str(root),
         "root_resolution": serialized_resolution,
         "repository": {
-            "git": observed.git_root is not None,
+            "git": observed.git_root is not None or enclosing_git_root is not None,
             "scan_file_count": len(files),
             "scan_truncated": scan_truncated,
         },
@@ -170,6 +184,7 @@ def inspect_repository(
         "workspaces": workspaces,
         "configuration_sources": configuration,
         "command_candidates": commands,
+        "verification": verification,
         "artifacts": artifacts,
         "risk_signals": signals,
         "reviewers": reviewers,
@@ -207,12 +222,18 @@ def _instruction_facts(
     start: str | Path,
     *,
     global_agents: str | Path | None,
+    enclosing_git_root: Path | None = None,
 ) -> dict[str, Any]:
     project = Project(root, root / "engineering.yaml", git_root)
     try:
         instructions = discover_instructions(project, start, global_agents=global_agents)
     except DiscoveryError as exc:
         return {"sources": [], "findings": [str(exc)[:MAX_VALUE]]}
+    instructions = (
+        *_ancestor_instructions(root, enclosing_git_root),
+        *instructions,
+        *_dev_workspace_instructions(root),
+    )
     sources = []
     findings = []
     for item in instructions:
@@ -235,6 +256,36 @@ def _instruction_facts(
     return {"sources": sources, "findings": findings}
 
 
+def _ancestor_instructions(root: Path, enclosing_git_root: Path | None) -> tuple[Instruction, ...]:
+    """AGENTS.md/CLAUDE.md between the enclosing Git root and a nested inspected root (0158)."""
+    if enclosing_git_root is None or not root.is_relative_to(enclosing_git_root):
+        return ()
+    directories = [enclosing_git_root]
+    for part in root.relative_to(enclosing_git_root).parts[:-1]:
+        directories.append(directories[-1] / part)
+    found: list[Instruction] = []
+    for directory in directories:
+        for name, kind in (("AGENTS.md", "ancestor-agents"), ("CLAUDE.md", "ancestor-claude")):
+            path = directory / name
+            if path.is_file() and path.resolve().is_relative_to(enclosing_git_root):
+                found.append(Instruction(path, kind, len(found) - 1000, _sha256(path)))
+    return tuple(found)
+
+
+def _dev_workspace_instructions(root: Path) -> tuple[Instruction, ...]:
+    """A B-workspace skill keeps its working instructions in dev/AGENTS.md (0158)."""
+    path = root / "dev" / "AGENTS.md"
+    if (root / "AGENTS.md").is_file() or not path.is_file():
+        return ()
+    if not path.resolve().is_relative_to(root):
+        return ()
+    return (Instruction(path, "dev-agents", 100, _sha256(path)),)
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def _git_facts(root: Path, git_root: Path | None) -> dict[str, Any]:
     if git_root is None:
         return {
@@ -248,7 +299,7 @@ def _git_facts(root: Path, git_root: Path | None) -> dict[str, Any]:
     commit = _git_text(root, ["rev-parse", "HEAD"])
     branch = _git_text(root, ["branch", "--show-current"])
     status, output_truncated = _git_bytes(
-        root, ["status", "--porcelain=v1", "-z", "--untracked-files=normal"]
+        root, ["status", "--porcelain=v1", "-z", "--untracked-files=normal", "--", "."]
     )
     paths: list[str] = []
     if status is not None:
@@ -278,7 +329,7 @@ def _git_text(root: Path, args: list[str]) -> str | None:
 
 def _git_bytes(root: Path, args: list[str]) -> tuple[bytes | None, bool]:
     result = run_process(
-        ("git", "-C", str(root), *args),
+        (*HARDENED_GIT, "-C", str(root), *args),
         root=root,
         timeout_seconds=10,
         max_output_bytes=256_000,

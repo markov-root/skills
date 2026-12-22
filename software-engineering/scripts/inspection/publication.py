@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..execution import run_process
+from ..execution import HARDENED_GIT, run_process
 from ..policy.path_matching import matches_any
 from .models import ActiveFinding, InspectionLayer, fingerprint
 
@@ -118,7 +118,7 @@ def run_gitignore_hygiene(root: Path) -> InspectionLayer:
     ]
 
     git_root_result = run_process(
-        ("git", "-C", str(root), "rev-parse", "--show-toplevel"),
+        (*HARDENED_GIT, "-C", str(root), "rev-parse", "--show-toplevel"),
         root=root,
         timeout_seconds=10,
         max_output_bytes=16_384,
@@ -134,7 +134,7 @@ def run_gitignore_hygiene(root: Path) -> InspectionLayer:
     except ValueError:
         prefix = "."
     tracked = run_process(
-        ("git", "-C", str(git_root), "ls-files", "-z", "--", prefix),
+        (*HARDENED_GIT, "-C", str(git_root), "ls-files", "-z", "--", prefix),
         root=root,
         timeout_seconds=30,
         max_output_bytes=MAX_TRACKED_BYTES,

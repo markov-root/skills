@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .lifecycle import FinishRecord, StartRecord
+from .lifecycle import FinishRecord, StartRecord, finish_reasons
 
 
 def render_start(record: StartRecord, root: Path | None = None) -> str:
@@ -28,12 +28,22 @@ def render_start(record: StartRecord, root: Path | None = None) -> str:
     )
 
 
-def render_finish(record: FinishRecord, root: Path | None = None) -> str:
+def render_outcome(status: str, record: FinishRecord) -> tuple[str, ...]:
+    """The finish status and every reason it did not pass, so a non-zero exit explains itself."""
+    reasons = finish_reasons(record)
+    return (
+        f"- Outcome: {status}",
+        *(f"- Why: {item.code} ({item.detail})" for item in reasons),
+    )
+
+
+def render_finish(record: FinishRecord, root: Path | None = None, status: str | None = None) -> str:
     lines = [
         "# Engineering finish evidence",
         "",
         *((f"- Traversal root: `{root}`",) if root is not None else ()),
         f"- Run ID: `{record.run_id}`",
+        *(render_outcome(status, record) if status is not None else ()),
         f"- Checks executed: {sum(item.selected for item in record.check_plans)}",
         f"- Outstanding approvals: {', '.join(record.approvals_required) or 'none'}",
         f"- Unexpected paths: {', '.join(record.unexpected_paths) or 'none'}",

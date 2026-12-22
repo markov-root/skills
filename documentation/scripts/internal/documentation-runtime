@@ -1,0 +1,31 @@
+#!/bin/sh
+# Runtime launcher for the documentation CLI. The public `scripts/documentation` adapter (generated
+# by `skill-feedback wrapper`) execs this file.
+#
+#   (a) DOCUMENTATION_PYTHON set -> exec that interpreter with -I on the bundled entry point
+#       (an operator-declared environment that already has the pinned dependencies).
+#   (b) otherwise -> `uv run --script <artifact>/scripts/documentation.py`, which uses the shared
+#       uv cache and the adjacent documentation.py.lock.
+set -u
+
+# Resolve this script's location, following symlinks (e.g. PATH installs).
+target=$0
+while [ -L "$target" ]; do
+    link_dir=$(CDPATH= cd -- "$(dirname -- "$target")" && pwd -P) || exit 127
+    target=$(readlink "$target") || exit 127
+    case $target in
+        /*) ;;
+        *) target=$link_dir/$target ;;
+    esac
+done
+internal_dir=$(CDPATH= cd -- "$(dirname -- "$target")" && pwd -P) || exit 127
+entry=$(dirname -- "$internal_dir")/documentation.py
+
+if [ -n "${DOCUMENTATION_PYTHON:-}" ]; then
+    exec "$DOCUMENTATION_PYTHON" -I "$entry" "$@"
+fi
+if ! command -v uv >/dev/null 2>&1; then
+    printf 'documentation: uv is not on PATH.\nPrerequisite: install uv, or set DOCUMENTATION_PYTHON to a python with the pinned dependencies.\n' >&2
+    exit 3
+fi
+exec uv run --script "$entry" "$@"

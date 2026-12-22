@@ -445,7 +445,8 @@ multi-tenant systems, “crash” without fault-domain analysis can be the large
 
 ---
 
-_See [API_DESIGN](api-design.md) for error envelopes at the wire._
+_See [API_DESIGN](api-design.md) for error envelopes at the wire, and the `cli-engineering` skill
+(`knowledge/exit-codes.md`, `knowledge/json-envelope.md`) for an agent-facing CLI._
 _See [OBSERVABILITY](observability.md) for the metrics and alerts behind "error rate"._
 _See [ARCHITECTURE](architecture.md) for where failure boundaries sit in the system shape._
 _See [CONCURRENCY](concurrency.md) for the race-condition flavour of "intermittent failure"._

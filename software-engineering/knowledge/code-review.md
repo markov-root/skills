@@ -203,6 +203,28 @@ Reviewers see the diff. Bugs often live outside the diff:
 
 **Read the surrounding context.** When the diff is a small change in a large file, read the whole function, often the whole file. Cross-reference callers.
 
+### Periodic whole-codebase adversarial review
+
+Per-diff review, human or automated, cannot see defects that come from how unchanged files
+interact. In one recorded case, diff-scoped automated review of successive releases of an
+agent-team CLI passed while a single whole-codebase adversarial review later found 15 cross-file
+defects in privacy handling, destructive name matching and record integrity (skill-feedback note
+`fb-20261128T214114244109Z-31fdeca4`).
+
+For tools that delete, move or publish data, or that handle private data, schedule a review of
+the whole codebase alongside per-diff review:
+
+- **When:** before a release that widens destructive or publishing scope, after a run of
+  incremental changes to the same matching, deletion or privacy paths, and otherwise on a cadence
+  the project picks.
+- **What it checks:** invariants that span files (what one module assumes another validated),
+  every path that selects targets for deletion, moving or publication, privacy and secret
+  boundaries, and record or state integrity across interruption.
+- **How it is recorded:** as an audit record with one finding per defect, its evidence and its
+  disposition, so a later review can tell what was examined and what was not.
+
+This is a recommendation for review planning, not a release gate.
+
 ---
 
 ## When to Block vs When to Suggest
