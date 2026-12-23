@@ -1,3 +1,16 @@
+---
+schema_version: 2
+id: "prompt-engineering-model-era"
+uid: "knowledge-prompt-engineering-model-era"
+title: "Tuning for the model era (reasoning / \"thinking\" models)"
+role: "knowledge"
+status: "current"
+summary: "Adapt prompts to reasoning models and re-check version-sensitive provider controls."
+created: "2026-08-02"
+updated: "2026-08-14"
+owner: "prompt-engineering"
+---
+
 # Tuning for the model era (reasoning / "thinking" models)
 
 **This is the file that goes stale fastest — treat it as versioned, re-checkable knobs, not timeless

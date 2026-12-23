@@ -28,6 +28,18 @@ from .storage import (
 from .cmd_common import (
     _build_event,
 )
+from .cli_options import (
+    ParserSpec,
+    _parser,
+)
+from .model import (
+    OUTCOMES,
+)
+from .read_model import (
+    DEFAULT_TARGET_POLICY,
+    ESTIMATORS,
+    TARGET_POLICIES,
+)
 
 
 def cmd_decision(args: argparse.Namespace) -> int:
@@ -396,3 +408,110 @@ def cmd_readiness(args: argparse.Namespace) -> int:
                 line += f" -> acquire {gate['acquisition_task']['id']}"
             print(line)
     return 0
+
+
+# ---------------------------------------------------------------------------
+# Parser specs (task 0087): this family's parsers live beside its handlers;
+# `commands` collects PARSER_SPECS into the one command registry.
+# ---------------------------------------------------------------------------
+
+
+def _build_evaluate(prog: str) -> argparse.ArgumentParser:
+    p = _parser(prog, "Build the immutable as-of evaluation manifest (C5).")
+    p.add_argument("skill", nargs="?")
+    p.add_argument(
+        "--as-of",
+        dest="as_of",
+        required=True,
+        help="RFC3339 cutoff; only events at/before it enter the evaluand",
+    )
+    p.add_argument("--pin", help="persist the immutable manifest to PATH")
+    p.add_argument(
+        "--estimator",
+        choices=ESTIMATORS,
+        help="gate and run a predeclared estimator over the cutoff population",
+    )
+    p.add_argument(
+        "--target-policy",
+        dest="target_policy",
+        choices=TARGET_POLICIES,
+        default=DEFAULT_TARGET_POLICY,
+        help="the predeclared counterfactual target the estimator evaluates",
+    )
+    p.add_argument(
+        "--profile",
+        help="path to a versioned decision profile to freeze into the manifest",
+    )
+    p.add_argument(
+        "--candidates",
+        help="path to candidate metric bundles to score against --profile",
+    )
+    p.add_argument("--json", action="store_true")
+    return p
+
+
+def _build_readiness(prog: str) -> argparse.ArgumentParser:
+    p = _parser(prog, "Report evaluation readiness gates (C5).")
+    p.add_argument("skill", nargs="?")
+    p.add_argument("--abandon-gate", dest="abandon_gate")
+    p.add_argument("--abandon-rationale", dest="abandon_rationale")
+    p.add_argument("--json", action="store_true")
+    return p
+
+
+def _build_pilot(prog: str) -> argparse.ArgumentParser:
+    p = _parser(prog, "Authorize or dry-run a bounded pilot (C5 D8).")
+    sub = p.add_subparsers(dest="action", required=True)
+    authorize_p = sub.add_parser(
+        "authorize", help="record a bounded maintainer-authorized pilot plan"
+    )
+    authorize_p.add_argument("skill")
+    authorize_p.add_argument(
+        "--payload",
+        required=True,
+        help="pilot authorization plan as JSON ('-' reads stdin)",
+    )
+    authorize_p.add_argument("--json", action="store_true")
+    dry_run_p = sub.add_parser(
+        "dry-run", help="validate deterministic pilot mechanics only"
+    )
+    dry_run_p.add_argument("skill")
+    dry_run_p.add_argument("pilot_id")
+    dry_run_p.add_argument("--seed", type=int, required=True)
+    dry_run_p.add_argument("--json", action="store_true")
+    return p
+
+
+def _build_decision(prog: str) -> argparse.ArgumentParser:
+    p = _parser(prog, "Log decisions and their later outcomes (C5).")
+    sub = p.add_subparsers(dest="action", required=True)
+    log_p = sub.add_parser("log", help="record a decision.logged policy context")
+    log_p.add_argument("skill")
+    log_p.add_argument(
+        "--payload",
+        required=True,
+        help="decision.logged payload as JSON ('-' reads stdin)",
+    )
+    log_p.add_argument("--invocation")
+    log_p.add_argument("--json", action="store_true")
+    out_p = sub.add_parser("outcome", help="attach a later decision.outcome")
+    out_p.add_argument("skill")
+    out_p.add_argument("decision_id")
+    out_p.add_argument("--outcome", required=True, choices=OUTCOMES)
+    out_p.add_argument("--oracle", required=True)
+    out_p.add_argument("--cost", type=float)
+    out_p.add_argument("--json", action="store_true")
+    strata_p = sub.add_parser(
+        "strata", help="report decision/outcome coverage by pre-action stratum"
+    )
+    strata_p.add_argument("skill", nargs="?")
+    strata_p.add_argument("--json", action="store_true")
+    return p
+
+
+PARSER_SPECS: dict[str, ParserSpec] = {
+    "decision": ParserSpec(_build_decision),
+    "readiness": ParserSpec(_build_readiness),
+    "evaluate": ParserSpec(_build_evaluate),
+    "pilot": ParserSpec(_build_pilot),
+}

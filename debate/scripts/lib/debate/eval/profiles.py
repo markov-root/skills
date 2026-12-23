@@ -5,7 +5,7 @@ The literature makes these baselines non-negotiable: a debate claim is uninterpr
 `direct` and `consultancy` at an equal-call/equal-token budget (Michael 2023 / Kenton 2024 /
 Khan 2024), because debate often LOSES to a strong single-model baseline. This ships the three
 core profiles; the wider Cluster-3 set (CoT, self-consistency, direct+tools, Self-MoA) are added as
-the live sweep needs them (`docs/research/2026-07-26-cluster3-synthesis.md`).
+the live sweep needs them (`docs/research/0002-cluster3-synthesis.md`).
 
 - `direct`      — the judge answers alone (no debate). `plan()` is None: it is NOT a debate plan
                   (it would violate the floor-always-runs invariant), so the live runner executes it

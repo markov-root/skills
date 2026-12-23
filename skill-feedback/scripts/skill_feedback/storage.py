@@ -16,22 +16,18 @@ import sys
 import tempfile
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Mapping
+from collections.abc import Mapping
 
+from .derived_cache import KeySet, discard_ledger_projection
 from .model import (
     AUTOMATIC_COLLECTION_MODES,
     PRIVACY_CONFIG_VERSION,
     QUALITATIVE_PRIVACY_SCANNER_VERSION,
-    DispositionAuthority,
     FeedbackError,
     NotFound,
     IntegrityConflict,
-    ObservationAuthority,
-    PromotionAuthorization,
-    ReviewAuthority,
     StoreUnwritable,
     UnknownEventType,
     _canonical_json,
@@ -50,40 +46,48 @@ __all__: tuple[str, ...] = ()
 HOME = Path(os.environ.get("HOME", str(Path.home())))
 
 
-def _legacy_feedback_home() -> Path:
-    return HOME / "Skills" / "exported-data" / "skill-feedback"
+def resolve_feedback_home(
+    environment: Mapping[str, str] | None = None, *, platform: str | None = None
+) -> tuple[Path, str]:
+    """The one feedback-home resolver (task 0074): ``(path, source)``.
 
-
-def _platform_feedback_home() -> Path:
-    if sys.platform == "win32":
-        local = Path(os.environ.get("LOCALAPPDATA", HOME / "AppData" / "Local"))
-        return local / "Skill Feedback"
-    if sys.platform == "darwin":
-        return HOME / "Library" / "Application Support" / "Skill Feedback"
-    state = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local" / "state"))
-    return state / "skill-feedback"
-
-
-def _default_feedback_home() -> Path:
-    """Use platform state for new installs without silently stranding legacy data."""
-    legacy = _legacy_feedback_home()
+    ``source`` names the rule that chose the path: ``override``
+    (``SKILL_FEEDBACK_HOME``), ``legacy`` (an existing
+    ``~/Skills/exported-data/skill-feedback``, so old data is never stranded) or
+    ``platform_default`` (XDG state, macOS Application Support, or Windows
+    LOCALAPPDATA). ``environment`` defaults to the process environment; readers that
+    resolve another process's stores pass that environment instead. An empty
+    variable counts as unset.
+    """
+    env = os.environ if environment is None else environment
+    home = Path(env.get("HOME") or str(Path.home()))
+    explicit = env.get("SKILL_FEEDBACK_HOME")
+    if explicit:
+        if explicit == "~" or explicit.startswith("~/"):
+            return home / explicit[2:], "override"
+        return Path(explicit).expanduser(), "override"
+    legacy = home / "Skills" / "exported-data" / "skill-feedback"
     if legacy.exists():
-        return legacy
-    return _platform_feedback_home()
+        return legacy, "legacy"
+    platform = sys.platform if platform is None else platform
+    if platform == "win32":
+        local = Path(env.get("LOCALAPPDATA") or home / "AppData" / "Local")
+        return local / "Skill Feedback", "platform_default"
+    if platform == "darwin":
+        return (
+            home / "Library" / "Application Support" / "Skill Feedback",
+            "platform_default",
+        )
+    state = Path(env.get("XDG_STATE_HOME") or home / ".local" / "state")
+    return state / "skill-feedback", "platform_default"
 
 
 def _feedback_home_source() -> str:
     """Which rule chose FEEDBACK_HOME: override, legacy, or platform_default."""
-    if os.environ.get("SKILL_FEEDBACK_HOME"):
-        return "override"
-    if _legacy_feedback_home().exists():
-        return "legacy"
-    return "platform_default"
+    return resolve_feedback_home()[1]
 
 
-FEEDBACK_HOME = Path(
-    os.environ.get("SKILL_FEEDBACK_HOME", _default_feedback_home())
-).expanduser()
+FEEDBACK_HOME = resolve_feedback_home()[0]
 
 # ---- portable lock layer (task 0027) ------------------------------------------
 #
@@ -626,6 +630,38 @@ def _append_event_once(event: dict, *, durable: bool = True) -> tuple[Path, bool
     return path, True
 
 
+def _append_events_once_unlocked(events: list[dict]) -> int:
+    """Append each validated event whose ``event_id`` the ledger lacks (task 0076).
+
+    One parse of the ledger, one write, one fsync. The caller holds the event lock.
+    Returns how many events were appended; the rest were already present.
+    """
+    path = _event_path()
+    present = {
+        event.get("event_id") for event in _parse_ledger(path, keep_unknown=True)
+    }
+    fresh: list[dict] = []
+    for event in events:
+        _validate_event(event)
+        if event["event_id"] in present:
+            continue
+        present.add(event["event_id"])
+        fresh.append(event)
+    if not fresh:
+        return 0
+    lines = "".join(
+        json.dumps(event, separators=(",", ":"), sort_keys=True) + "\n"
+        for event in fresh
+    )
+    _ensure_private_directory(path.parent)
+    with path.open("a", encoding="utf-8") as handle:
+        _restrict_mode(path, 0o600)
+        handle.write(lines)
+        handle.flush()
+        os.fsync(handle.fileno())
+    return len(fresh)
+
+
 def _scan_events_unlocked(path: Path, needle: str, predicate) -> list[dict]:
     """Events whose line contains the JSON string *needle* and satisfy *predicate*.
 
@@ -712,6 +748,9 @@ def _parse_ledger(path: Path, *, keep_unknown: bool = False) -> list[dict]:
         lines = path.read_text().splitlines()
     except OSError as exc:
         raise FeedbackError(f"cannot read event ledger {path}: {exc}") from exc
+    # Task 0073: skip re-validating a line already known to validate (the store's
+    # own ledger only; see valid_line_cache).
+    known = valid_line_cache() if path == _event_path() else None
     for line_number, line in enumerate(lines, start=1):
         if not line.strip():
             continue
@@ -721,6 +760,11 @@ def _parse_ledger(path: Path, *, keep_unknown: bool = False) -> list[dict]:
             raise FeedbackError(
                 f"invalid event JSON at {path}:{line_number}: {exc}"
             ) from exc
+        key = known.key(line) if known is not None else None
+        if key is not None and key in known:
+            known.keep(key)
+            events.append(event)
+            continue
         try:
             _validate_event(event, reading=True)
         except UnknownEventType:
@@ -728,7 +772,23 @@ def _parse_ledger(path: Path, *, keep_unknown: bool = False) -> list[dict]:
                 events.append(event)
             continue
         events.append(event)
+        if key is not None:
+            known.keep(key)
+    if known is not None:
+        known.save()
     return events
+
+
+def valid_line_cache() -> KeySet | None:
+    """Digests of ledger lines known to pass ``_validate_event(reading=True)``.
+
+    Task 0073: validation is a pure function of the line's bytes and the ``model``
+    source, so a line that validated once validates again; the set is bound to a
+    fingerprint of ``model.py`` and rebuilt when it changes. Unknown-type and invalid
+    lines are never remembered, so they are re-checked (and re-reported) every read.
+    None when caching is off or the store does not exist.
+    """
+    return KeySet.open(FEEDBACK_HOME, "ledger-valid-lines", "model")
 
 
 def _read_events_unlocked(*, keep_unknown: bool = False) -> list[dict]:
@@ -783,16 +843,50 @@ class EventLedger:
         return self.path
 
 
-@dataclass(frozen=True)
 class LedgerIndex:
-    """Lock-scoped, immutable authorities derived only from ledger events."""
+    """Lock-scoped, immutable authorities derived only from ledger events.
+
+    A plain immutable class, not a frozen dataclass (task 0073): the write hot path
+    imports this module and must not pay for ``dataclasses``.
+    """
+
+    __slots__ = ("observations", "dispositions", "reviews")
 
     observations: Mapping[str, tuple[ObservationAuthority, ...]]
     dispositions: Mapping[str, DispositionAuthority]
     reviews: Mapping[str, ReviewAuthority]
 
+    def __init__(
+        self,
+        *,
+        observations: Mapping[str, tuple[ObservationAuthority, ...]],
+        dispositions: Mapping[str, DispositionAuthority],
+        reviews: Mapping[str, ReviewAuthority],
+    ) -> None:
+        object.__setattr__(self, "observations", observations)
+        object.__setattr__(self, "dispositions", dispositions)
+        object.__setattr__(self, "reviews", reviews)
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError(f"LedgerIndex is immutable; cannot set {name!r}")
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError(f"LedgerIndex is immutable; cannot delete {name!r}")
+
+    def __repr__(self) -> str:
+        return (
+            f"LedgerIndex(observations={len(self.observations)}, "
+            f"dispositions={len(self.dispositions)}, reviews={len(self.reviews)})"
+        )
+
     @classmethod
     def from_events(cls, events: list[dict]) -> "LedgerIndex":
+        from .records import (
+            DispositionAuthority,
+            ObservationAuthority,
+            ReviewAuthority,
+        )
+
         observations: dict[str, list[ObservationAuthority]] = {}
         dispositions: dict[str, DispositionAuthority] = {}
         reviews: dict[str, ReviewAuthority] = {}
@@ -831,6 +925,7 @@ class LedgerIndex:
                     note_file=payload.get("note_file"),
                     delivery=payload.get("delivery", "source"),
                     event_id=event.get("event_id"),
+                    links_json=_canonical_json(payload.get("links") or {}),
                 )
                 observations.setdefault(feedback_id, []).append(authority)
             elif event_type == "disposition.changed":
@@ -913,6 +1008,9 @@ def _write_events_unlocked(events: list[dict]) -> Path:
             handle.flush()
             os.fsync(handle.fileno())
         temp.chmod(0o600)
+        # Task 0073: the doctor projection may hold events this rewrite removes;
+        # delete it first so a crash cannot leave it behind.
+        discard_ledger_projection(FEEDBACK_HOME)
         os.replace(temp, path)
         _restrict_mode(path, 0o600)
         directory_fd = os.open(FEEDBACK_HOME, os.O_RDONLY)

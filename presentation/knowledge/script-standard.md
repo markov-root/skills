@@ -38,7 +38,7 @@ say. Point them at that file, never at `src/`.
 
 ## Before approving
 
-Run `present script check`. It reports:
+Run `present script check`. It reports: <!-- illustrative -->
 
 - format findings;
 - orphaned or ambiguous anchors;

@@ -6,7 +6,7 @@ Two families, both keyed on a target id so predictions and truth align by item:
 - CALIBRATION (secondary): `rmse` + `overestimation` (signed bias — the Ashokkumar et al. ~2×
   overestimation is a calibration failure, not a discrimination one, so they're reported apart).
 
-Plus the Cluster-3-mandated honesty metrics (`docs/research/2026-07-26-cluster3-synthesis.md`): a
+Plus the Cluster-3-mandated honesty metrics (`docs/research/0002-cluster3-synthesis.md`): a
 binary verifiable task reports `binary_rates` (TPR/TNR + false-acceptance — accuracy alone hides a
 lenient judge: majority vote scored TNR 19.2%), and `coverage_risk_curve` for selective judging
 (abstain below a confidence → trade coverage for risk).

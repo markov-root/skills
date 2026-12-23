@@ -1,3 +1,16 @@
+---
+schema_version: 2
+id: "prompt-engineering-structured-output-templates"
+uid: "knowledge-prompt-engineering-structured-output-templates"
+title: "Structured-output templates"
+role: "knowledge"
+status: "current"
+summary: "Start from schemas and prompt patterns for extraction, classification, and ambiguous inputs."
+created: "2026-08-02"
+updated: "2026-08-02"
+owner: "prompt-engineering"
+---
+
 # Structured-output templates
 
 ## Extraction

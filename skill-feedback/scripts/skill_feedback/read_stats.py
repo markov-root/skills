@@ -117,6 +117,29 @@ def _observation_dimensions(
     }
 
 
+def _count_exit_code(block: dict[str, Any], payload: dict, outcome: str) -> None:
+    """Task 0081: tally one finished use's exit code and control state."""
+    control = payload.get("control_state") is True
+    if outcome == "failure" and not control:
+        block["failure_excluding_control"] += 1
+    code = payload.get("exit_code")
+    if not isinstance(code, int) or isinstance(code, bool):
+        block["not_recorded"] += 1
+        return
+    block["recorded"] += 1
+    if control:
+        block["control_exits"] += 1
+    key = str(code)
+    block["by_code"][key] = block["by_code"].get(key, 0) + 1
+
+
+def _sorted_exit_codes(block: dict[str, Any]) -> None:
+    """Most frequent code first; ties by numeric code."""
+    block["by_code"] = dict(
+        sorted(block["by_code"].items(), key=lambda item: (-item[1], int(item[0])))
+    )
+
+
 def _key(
     dimensions: dict[str, str | None], group_by: tuple[str, ...]
 ) -> tuple[str | None, ...]:
@@ -143,6 +166,15 @@ def _new_group(
             "orphan_finish_events": 0,
         },
         "outcomes": {outcome: 0 for outcome in OUTCOMES},
+        # Task 0081: per finished use; events written before task 0081 carry no
+        # exit_code and are counted as not_recorded, never guessed.
+        "exit_codes": {
+            "recorded": 0,
+            "not_recorded": 0,
+            "control_exits": 0,
+            "failure_excluding_control": 0,
+            "by_code": {},
+        },
         "observations": {
             **{kind: 0 for kind in OBSERVATION_KINDS},
             "positive": 0,
@@ -353,6 +385,7 @@ def build_stats(
         outcome = next(iter(outcomes))
         population["finished"] += 1
         group["outcomes"][outcome] += 1
+        _count_exit_code(group["exit_codes"], invocation_finishes[0]["payload"], outcome)
         if outcome == "unknown":
             population["unknown_outcomes"] += 1
 
@@ -530,6 +563,7 @@ def build_stats(
             )
 
     for group in groups.values():
+        _sorted_exit_codes(group["exit_codes"])
         uses = group["population"]["uses"]
         for name in (*OUTCOMES, *OBSERVATION_KINDS):
             numerator = (

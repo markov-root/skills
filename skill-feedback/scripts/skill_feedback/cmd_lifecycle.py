@@ -7,19 +7,28 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 from pathlib import Path
 
+from .closable import _TEST_REF, _frontmatter_and_body, task_done_date
 from .inventory import (
+    changelog_releases,
+    newest_release,
     release_window,
     skill_changelog,
 )
 from .model import (
+    ILLEGAL_TRANSITION,
+    RESOLUTION_RECEIPT_REQUIRED,
     STATUSES,
+    VERIFICATION_RECEIPT_REQUIRED,
+    allowed_targets,
     FeedbackError,
     NotFound,
     UsageError,
     evaluate_transition,
     _new_id,
+    _upstream_value,
     _utc_stamp,
     _validate_skill_name,
 )
@@ -27,6 +36,7 @@ from .privacy import (
     _enforce_qualitative_privacy,
 )
 from .read_model import (
+    TaskStatusResolver,
     _parse_entries,
     _parse_entries_unlocked,
     authoritative_entries,
@@ -47,6 +57,11 @@ from .cmd_common import (
     _build_event,
     _emit_batch,
     _load_batch,
+)
+from .cli_options import (
+    ParserSpec,
+    _identity_options,
+    _parser,
 )
 
 
@@ -118,6 +133,8 @@ def _triage_links(args: argparse.Namespace) -> tuple[dict, list[dict]]:
             ("commit", args.commit),
             ("test", args.test),
             ("duplicate_of", args.duplicate_of),
+            # Task 0092 AC-5: the fix lands in an upstream project.
+            ("upstream", _upstream_value(getattr(args, "upstream", None))),
         )
         if value
     }
@@ -141,6 +158,93 @@ def _triage_links(args: argparse.Namespace) -> tuple[dict, list[dict]]:
 _REQUIRED_PURPOSE = {"resolved": "resolution", "preserve": "preservation"}
 
 
+def _same_disposition(
+    prior: dict, current_status: str, status: str, links: dict, note: str
+) -> bool:
+    """True when this disposition is already recorded exactly (tasks 0077, 0079).
+
+    Re-applying an identical disposition is a no-op rather than a self-transition,
+    so an identical batch can be re-run safely. Any difference (another task link,
+    another rationale) is a real transition and goes through the state machine.
+    """
+    return (
+        current_status == status
+        and prior.get("status") == status
+        and (prior.get("links") or {}) == links
+        and prior.get("note") == note
+    )
+
+
+def _rejection_message(
+    error: str,
+    *,
+    current_status: str,
+    target_status: str,
+    receipt_field: str,
+    receipt_id: str | None,
+    verified_receipts: list[str],
+) -> str:
+    """The state machine's error plus what the operator needs to fix it.
+
+    The leading phrase is the exact ADR 0018 error string; the rest names the
+    allowed targets (task 0077 AC-2) or the receipt field and any verified receipt
+    for this note (task 0079 AC-4). A receipt is never bound implicitly.
+    """
+    if error == ILLEGAL_TRANSITION:
+        targets = [
+            target
+            for target in allowed_targets(current_status)
+            if not (current_status == "resolved" and target == "open")
+        ]
+        allowed = ", ".join(targets) if targets else "none (final status)"
+        message = (
+            f"{error}: {current_status} -> {target_status}; "
+            f"allowed from {current_status}: {allowed}"
+        )
+        if current_status == "resolved":
+            message += " (reopen through `skill-feedback reopen`)"
+        return message
+    if error in (RESOLUTION_RECEIPT_REQUIRED, VERIFICATION_RECEIPT_REQUIRED):
+        purpose = _REQUIRED_PURPOSE.get(target_status, "resolution")
+        if receipt_id:
+            message = (
+                f"{error}: {receipt_field} {receipt_id!r} is not a verified "
+                f"{purpose} receipt for this note"
+            )
+        else:
+            message = (
+                f"{error}: pass {receipt_field} with the id of a verified {purpose} "
+                "receipt from `skill-feedback verify`"
+            )
+        if verified_receipts:
+            message += f"; verified {purpose} receipt(s) for this note: " + ", ".join(
+                verified_receipts
+            )
+        else:
+            message += f"; no verified {purpose} receipt exists for this note yet"
+        return message
+    return error
+
+
+def _verified_receipts_for(
+    skill: str, feedback_id: str, purpose: str | None
+) -> list[str]:
+    """Ids of verified receipts for one note and purpose, oldest first."""
+    found: list[str] = []
+    for event in _read_events():
+        payload = event["payload"]
+        if (
+            event["event_type"] == "verification.recorded"
+            and event["skill"]["name"] == skill
+            and payload.get("feedback_id") == feedback_id
+            and payload.get("verification_state") == "verified"
+            and (purpose is None or payload.get("purpose") == purpose)
+            and payload.get("receipt_id") not in found
+        ):
+            found.append(payload.get("receipt_id"))
+    return found
+
+
 def _triage_decide(
     args: argparse.Namespace,
     *,
@@ -150,11 +254,16 @@ def _triage_decide(
     links: dict,
     privacy_findings: list[dict],
     has_passing_receipt: bool,
+    receipt_field: str = "--receipt-id",
+    verified_receipts=None,
 ) -> dict:
     """Decide one disposition against the current status; pure apart from ids.
 
-    Returns ``{"action": "replay", "event_id"}`` for an idempotent replay or
-    ``{"action": "apply", "event", "record"}``; raises _TransitionRejected.
+    Returns ``{"action": "replay", "event_id"}`` for an idempotent replay,
+    ``{"action": "unchanged"}`` when the identical disposition is already recorded,
+    or ``{"action": "apply", "event", "record"}``; raises _TransitionRejected.
+    *verified_receipts* is a callable returning the note's verified receipt ids
+    for the target's purpose; it is only called to word a receipt rejection.
     """
     idempotency_key = getattr(args, "idempotency_key", None)
     if (
@@ -167,6 +276,8 @@ def _triage_decide(
             "action": "replay",
             "event_id": _triage_event_id(args.id, args.status, idempotency_key),
         }
+    if _same_disposition(prior, current_status, args.status, links, args.note):
+        return {"action": "unchanged"}
     # ADR 0019 D3: resolved->open is the reopen lifecycle edge and must go
     # through `reopen` (which requires a discriminating recurrence and a
     # superseding receipt, and stamps the superseded_receipt link the
@@ -184,7 +295,25 @@ def _triage_decide(
         has_duplicate_target=bool(args.duplicate_of),
     )
     if not transition.allowed:
-        raise _TransitionRejected(transition.error or "illegal transition")
+        error = transition.error or ILLEGAL_TRANSITION
+        receipt_error = error in (
+            RESOLUTION_RECEIPT_REQUIRED,
+            VERIFICATION_RECEIPT_REQUIRED,
+        )
+        raise _TransitionRejected(
+            _rejection_message(
+                error,
+                current_status=current_status,
+                target_status=args.status,
+                receipt_field=receipt_field,
+                receipt_id=getattr(args, "receipt_id", None),
+                verified_receipts=(
+                    verified_receipts()
+                    if receipt_error and verified_receipts is not None
+                    else []
+                ),
+            )
+        )
     event = _build_event(
         event_type="disposition.changed",
         skill=args.skill,
@@ -234,7 +363,11 @@ def cmd_triage(args: argparse.Namespace) -> int:
         raise UsageError("--dry-run applies only to a --from FILE batch")
     missing = [
         flag
-        for flag, value in (("ID", args.id), ("--status", args.status), ("--note", args.note))
+        for flag, value in (
+            ("ID", args.id),
+            ("--status", args.status),
+            ("--note", args.note),
+        )
         if value is None
     ]
     if missing:
@@ -273,6 +406,9 @@ def cmd_triage(args: argparse.Namespace) -> int:
                 links=links,
                 privacy_findings=privacy_findings,
                 has_passing_receipt=has_passing_receipt,
+                verified_receipts=lambda: _verified_receipts_for(
+                    args.skill, args.id, _REQUIRED_PURPOSE.get(args.status)
+                ),
             )
         except _TransitionRejected as exc:
             if args.status == "preserve" and args.test:
@@ -303,6 +439,9 @@ def cmd_triage(args: argparse.Namespace) -> int:
     if decision["action"] == "replay":
         transition_event_id = decision["event_id"]
         event_file = str(_event_path())
+    elif decision["action"] == "unchanged":
+        transition_event_id = None
+        event_file = None
     else:
         event_path = _append_triage_event(decision["event"], bool(idempotency_key))
         transition_event_id = decision["event"]["event_id"]
@@ -324,9 +463,12 @@ def cmd_triage(args: argparse.Namespace) -> int:
         "event_id": transition_event_id,
         "transition_event_id": transition_event_id,
         "event_file": event_file,
+        "unchanged": decision["action"] == "unchanged",
     }
     if args.json:
         print(json.dumps(result, indent=2))
+    elif decision["action"] != "apply":
+        print(f"{args.id}: already {args.status} with these links; nothing written")
     else:
         print(f"{args.id}: {args.status} -> {path}")
     return 0
@@ -343,6 +485,7 @@ _TRIAGE_STRINGS = (
     "commit",
     "test",
     "duplicate_of",
+    "upstream",
     "receipt_id",
     "idempotency_key",
 )
@@ -398,14 +541,21 @@ def _cmd_triage_batch(args: argparse.Namespace) -> int:
     nothing at all.
     """
     if args.id:
-        raise UsageError("--from FILE takes every id from the file; drop the ID argument")
+        raise UsageError(
+            "--from FILE takes every id from the file; drop the ID argument"
+        )
     items = _load_batch(args.from_file, label="triage batch")
     receipts = _verified_receipt_purposes(args.skill)
     prepared: list[tuple[argparse.Namespace, dict, list[dict]] | None] = []
     results: list[dict] = []
     for index, item in enumerate(items):
-        result = {"index": index, "ok": False, "written": False,
-                  "id": item.get("id"), "status": item.get("status")}
+        result = {
+            "index": index,
+            "ok": False,
+            "written": False,
+            "id": item.get("id"),
+            "status": item.get("status"),
+        }
         try:
             namespace = _triage_item_namespace(args, item)
             links, findings = _triage_links(namespace)
@@ -429,7 +579,9 @@ def _cmd_triage_batch(args: argparse.Namespace) -> int:
             try:
                 entry = entries.get(namespace.id)
                 if entry is None:
-                    raise NotFound(f"unknown feedback id {namespace.id!r} for {args.skill}")
+                    raise NotFound(
+                        f"unknown feedback id {namespace.id!r} for {args.skill}"
+                    )
                 path = Path(entry["file"]).parent / ".status.json"
                 if path not in sidecars:
                     sidecars[path] = _read_object_sidecar(path, "feedback status")
@@ -448,6 +600,12 @@ def _cmd_triage_batch(args: argparse.Namespace) -> int:
                     links=links,
                     privacy_findings=findings,
                     has_passing_receipt=passing,
+                    receipt_field='"receipt_id"',
+                    verified_receipts=lambda ns=namespace, p=purpose: sorted(
+                        receipt
+                        for (feedback_id, receipt), found in receipts.items()
+                        if feedback_id == ns.id and (p in found if p else found)
+                    ),
                 )
             except FeedbackError as exc:
                 result["error"] = _batch_error(exc)
@@ -455,34 +613,103 @@ def _cmd_triage_batch(args: argparse.Namespace) -> int:
             simulated[namespace.id] = namespace.status
             if decision["action"] == "apply":
                 statuses[namespace.id] = decision["record"]
+                decision["sidecar"] = path
             decisions[index] = decision
             result.update(ok=True, from_status=current, action=decision["action"])
         invalid = any(not result["ok"] for result in results)
+        mismatches: dict[int, str] = {}
         if not invalid and not args.dry_run:
-            for path, statuses in sidecars.items():
-                _write_json_atomic(path, statuses)
+            dirty_paths = dict.fromkeys(
+                decision["sidecar"]
+                for decision in decisions
+                if decision is not None and decision["action"] == "apply"
+            )
+            for path in dirty_paths:
+                _write_json_atomic(path, sidecars[path])
+            mismatches = _read_back(decisions, prepared)
 
     written = 0
     if not invalid and not args.dry_run:
         for index, decision in enumerate(decisions):
             namespace = prepared[index][0]
+            if index in mismatches:
+                # Task 0079 AC-3: the sidecar does not hold what this item
+                # reported, so no ledger event claims it was applied.
+                results[index].update(
+                    ok=False,
+                    error={"code": "read_back_mismatch", "message": mismatches[index]},
+                )
+                continue
+            if decision["action"] == "unchanged":
+                continue
             if decision["action"] == "replay":
                 results[index].update(written=True, event_id=decision["event_id"])
             else:
                 _append_triage_event(decision["event"], bool(namespace.idempotency_key))
-                results[index].update(written=True, event_id=decision["event"]["event_id"])
+                results[index].update(
+                    written=True,
+                    event_id=decision["event"]["event_id"],
+                    status_file=str(decision["sidecar"]),
+                )
             written += 1
     payload = {
         "version": 1,
-        "ok": not invalid,
+        "ok": not invalid and not mismatches,
         "batch": "triage",
         "skill": args.skill,
         "dry_run": bool(args.dry_run),
         "count": len(items),
         "written": written,
+        "unchanged": sum(
+            1 for d in decisions if d is not None and d["action"] == "unchanged"
+        ),
         "items": results,
     }
+    if not invalid and not args.dry_run:
+        payload["read_back"] = {"checked": True, "mismatches": len(mismatches)}
     return _emit_batch(payload, as_json=args.json, label="triage batch")
+
+
+def _read_back(
+    decisions: list[dict | None],
+    prepared: list[tuple[argparse.Namespace, dict, list[dict]] | None],
+) -> dict[int, str]:
+    """Re-read every written sidecar and compare it with the batch's report.
+
+    Task 0079 AC-3: a batch must never report an item written that the sidecar
+    does not hold. Returns ``{item index: reason}`` for each mismatch; called
+    under the notes lock right after the writes.
+    """
+    fresh: dict[Path, dict] = {}
+    mismatches: dict[int, str] = {}
+    # A later item for the same id supersedes an earlier one in the sidecar, so
+    # only the last applied record per id is expected on disk.
+    last: dict[str, int] = {}
+    for index, decision in enumerate(decisions):
+        if decision is not None and decision["action"] == "apply":
+            last[prepared[index][0].id] = index
+    for index, decision in enumerate(decisions):
+        if decision is None or decision["action"] != "apply":
+            continue
+        namespace = prepared[index][0]
+        if last[namespace.id] != index:
+            continue
+        path = decision["sidecar"]
+        if path not in fresh:
+            try:
+                fresh[path] = _read_object_sidecar(path, "feedback status")
+            except FeedbackError as exc:
+                fresh[path] = {}
+                mismatches[index] = f"cannot read back {path}: {exc}"
+                continue
+        stored = fresh[path].get(namespace.id)
+        if stored != decision["record"]:
+            shown = stored.get("status") if isinstance(stored, dict) else "missing"
+            mismatches[index] = (
+                f"read-back mismatch: {path} holds status {shown!r} for "
+                f"{namespace.id}, not the reported {namespace.status!r}"
+            )
+    return mismatches
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
@@ -498,17 +725,27 @@ def cmd_verify(args: argparse.Namespace) -> int:
     successful command (exit 0) reporting verification_state=unverified.
     """
     _validate_skill_name(args.skill)
-    if getattr(args, "release", None) or getattr(args, "test", None):
+    if args.release or args.test or args.doc:
         if args.receipt:
-            raise UsageError("--receipt and --release/--test are alternatives; pass one")
-        if not (args.release and args.test):
-            raise UsageError("a release receipt needs both --release X and --test ID")
-        receipt, extra = _release_receipt(args)
+            raise UsageError(
+                "--receipt and --release evidence are alternatives; pass one"
+            )
+        if not args.release or bool(args.test) == bool(args.doc):
+            raise UsageError(
+                "a release receipt needs --release X and exactly one of --test ID or --doc PATH"
+            )
+        receipt, extra = (
+            _release_doc_receipt(args) if args.doc else _release_receipt(args)
+        )
         return _record_receipt(args, receipt, None, extra)
     if not args.receipt:
-        raise UsageError("verify needs --receipt PATH, or --release X --test ID")
+        raise UsageError(
+            "verify needs --receipt PATH, or --release X with --test ID or --doc PATH"
+        )
     if getattr(args, "purpose", None):
-        raise UsageError("--purpose applies to a --release receipt; a receipt file declares it")
+        raise UsageError(
+            "--purpose applies to a --release receipt; a receipt file declares it"
+        )
     receipt_path = Path(args.receipt)
     try:
         raw = receipt_path.read_text(encoding="utf-8")
@@ -577,6 +814,154 @@ def _release_receipt(args: argparse.Namespace) -> tuple[dict, dict]:
         "test_id": test_id,
     }
     return receipt, extra
+
+
+def _doc_receipt_git(directory: Path, *args: str) -> bytes:
+    """Read local release history only; never fetch or run tests."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(directory), *args],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            timeout=10,
+            check=False,
+            env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"},
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise FeedbackError("cannot read local Git release history") from exc
+    if proc.returncode:
+        raise NotFound("local Git release evidence is missing or unreadable")
+    return proc.stdout
+
+
+def _doc_release_commit(root: Path, changelog: str, release: dict) -> str:
+    heading = release["section"].splitlines()[0]
+    commits = (
+        _doc_receipt_git(
+            root,
+            "log",
+            "--first-parent",
+            "--format=%H",
+            "-S",
+            heading,
+            "--",
+            changelog,
+        )
+        .decode("ascii")
+        .splitlines()
+    )
+    if len(commits) != 1 or not re.fullmatch(r"[0-9a-f]{40,64}", commits[0]):
+        raise FeedbackError(
+            "release heading does not identify a unique local Git commit"
+        )
+    committed = _doc_receipt_git(root, "show", f"{commits[0]}:{changelog}")
+    if release not in changelog_releases(committed.decode("utf-8")):
+        raise FeedbackError(
+            "working CHANGELOG release section differs from Git release history"
+        )
+    return commits[0]
+
+
+def _release_doc_receipt(args: argparse.Namespace) -> tuple[dict, dict]:
+    if args.purpose not in (None, "resolution"):
+        raise UsageError("documentation release receipts are for resolution only")
+    entries = authoritative_entries(_parse_entries(args.skill))
+    entry = next((entry for entry in entries if entry["id"] == args.id), None)
+    resolver = TaskStatusResolver()
+    if not entry or entry.get("_integrity") != "verified":
+        raise FeedbackError(
+            "a documentation receipt requires a ledger-verified feedback note"
+        )
+    fields = resolver.fields(entry)
+    project, number = resolver.location(args.skill, fields["task"] or "")
+    if project != args.skill or number is None or fields["task_status"] != "done":
+        raise FeedbackError(
+            "a documentation receipt requires a linked done task in this skill"
+        )
+    task_path = resolver.task_file(project, number)
+    if task_path is None:
+        raise FeedbackError("linked task file is no longer available")
+    head, body = _frontmatter_and_body(task_path.read_text(encoding="utf-8"))
+    if _TEST_REF.search(body) or (entry.get("links") or {}).get("test"):
+        raise FeedbackError("linked task or note names a test; use --test, not --doc")
+
+    changelog = skill_changelog(args.skill)
+    if changelog is None:
+        raise NotFound("no released artifact CHANGELOG for documentation receipt")
+    changelog = changelog.resolve()
+    artifact = changelog.parent
+    supplied = Path(args.doc)
+    doc = (artifact / supplied).resolve()
+    if (
+        not doc.is_relative_to(artifact)
+        or doc.suffix.lower() not in {".md", ".rst", ".adoc"}
+        or not doc.is_file()
+    ):
+        raise FeedbackError(
+            "--doc must name a documentation file inside the released artifact"
+        )
+    if doc == changelog:
+        raise FeedbackError(
+            "the CHANGELOG is release evidence, not the documentation fix"
+        )
+    doc_name = doc.relative_to(artifact).as_posix()
+    if not re.search(
+        rf"(?<![\w/.-])(?:public/)?{re.escape(doc_name)}(?![\w/.-])", body
+    ):
+        raise FeedbackError("the linked done task must name this documentation file")
+    root = Path(
+        os.fsdecode(
+            _doc_receipt_git(artifact, "rev-parse", "--show-toplevel").rstrip(b"\n")
+        )
+    )
+    rel_changelog, rel_doc = (p.relative_to(root).as_posix() for p in (changelog, doc))
+    releases = changelog_releases(changelog.read_text(encoding="utf-8"))
+    position = next(
+        (i for i, release in enumerate(releases) if release["version"] == args.release),
+        None,
+    )
+    if position is None:
+        raise NotFound("release version is not in the dated CHANGELOG")
+    release = releases[position]
+    done = task_done_date(head)
+    if not done or release["date"] < done:
+        raise FeedbackError(
+            "release must be dated on or after the linked task's completion"
+        )
+    commit = _doc_release_commit(root, rel_changelog, release)
+    released = _doc_receipt_git(root, "show", f"{commit}:{rel_doc}")
+    if position + 1 < len(releases):
+        previous = _doc_release_commit(root, rel_changelog, releases[position + 1])
+        changed = _doc_receipt_git(
+            root, "diff", "--name-only", "--no-renames", previous, commit, "--", rel_doc
+        )
+        if not changed:
+            raise FeedbackError(
+                "documentation did not change since the preceding release"
+            )
+    if doc.read_bytes() != released:
+        raise FeedbackError("working documentation differs from the released file")
+    version = release["version"]
+    receipt = {
+        "schema_version": 1,
+        "feedback_id": args.id,
+        "purpose": "resolution",
+        "artifact_id": f"{args.skill}@{version}",
+        "change_id": f"release:{version}@{commit}",
+        "acceptance_criterion": f"Task {number} documentation {doc_name} changed in release {version}",
+        "verifier_source": "release-doc",
+        "check_identity": str(doc),
+        "oracle": "local-git-release",
+        "observed_result": "pass",
+        "observed_at": _utc_stamp(),
+        "artifact_digest": hashlib.sha256(released).hexdigest(),
+    }
+    return receipt, {
+        "receipt_type": "release-doc",
+        "release_commit": commit,
+        "task": f"task-{number}",
+    }
 
 
 def _record_receipt(
@@ -787,13 +1172,14 @@ def cmd_reopen(args: argparse.Namespace) -> int:
         "lifecycle_state": "reopened",
         "superseded_receipt_id": args.receipt_id,
         "recurrence": args.recurrence,
+        "status_file": str(path),
         "event_id": event["event_id"],
         "event_file": str(event_path),
     }
     if args.json:
         print(json.dumps(result, indent=2))
     else:
-        print(f"{args.id}: reopened (superseded {args.receipt_id})")
+        print(f"{args.id}: reopened (superseded {args.receipt_id}) -> {path}")
     return 0
 
 
@@ -851,15 +1237,29 @@ def cmd_gate(args: argparse.Namespace) -> int:
     Exit 0 when none is open, else exit 5 with the open ids.
     """
     _validate_skill_name(args.skill)
-    if bool(args.since) == bool(args.release):
+    if args.since and args.release:
         raise UsageError("gate needs exactly one of --since DATE or --release X")
+    release_defaulted = False
+    if not args.since and not args.release:
+        # Task 0092 AC-3: no window flag gates on the newest CHANGELOG release.
+        if args.until:
+            raise UsageError("--until applies to --since DATE")
+        args.release = newest_release(args.skill)
+        if args.release is None:
+            raise UsageError(
+                f"gate {args.skill}: no dated `## X — YYYY-MM-DD` release in a "
+                "CHANGELOG; give --release X or --since DATE [--until DATE]"
+            )
+        release_defaulted = True
     for flag, value in (("--since", args.since), ("--until", args.until)):
         if value and not _DATE.fullmatch(value):
             raise UsageError(f"{flag} must be a date YYYY-MM-DD")
     release = None
     if args.release:
         if args.until:
-            raise UsageError("--until applies to --since; --release sets its own window")
+            raise UsageError(
+                "--until applies to --since; --release sets its own window"
+            )
         release = release_window(args.skill, args.release)
         since, until = release["previous_date"], release["date"]
     else:
@@ -882,6 +1282,7 @@ def cmd_gate(args: argparse.Namespace) -> int:
             "until_exclusive": until,
             "release": release["version"] if release else None,
             "previous_release": release["previous_version"] if release else None,
+            "release_defaulted": release_defaulted,
         },
         "checked": len(in_window),
         "open_count": len(open_ids),
@@ -892,6 +1293,8 @@ def cmd_gate(args: argparse.Namespace) -> int:
         print(json.dumps(report, indent=2))
     else:
         span = f"{since or '(start)'}..{until or '(now)'}"
+        if release_defaulted:
+            span += f" (newest release {release['version']})"
         if passed:
             print(f"gate passed: {len(in_window)} note(s) in {span}, none open")
         else:
@@ -900,3 +1303,137 @@ def cmd_gate(args: argparse.Namespace) -> int:
                 print(f"  {feedback_id}")
             print(f"disposition them with `skill-feedback triage {args.skill} ID ...`")
     return 0 if passed else GATE_EXIT_OPEN
+
+
+# ---------------------------------------------------------------------------
+# Parser specs (task 0087): this family's parsers live beside its handlers;
+# `commands` collects PARSER_SPECS into the one command registry.
+# ---------------------------------------------------------------------------
+
+
+def _build_triage(prog: str) -> argparse.ArgumentParser:
+    p = _parser(
+        prog,
+        "Record a disposition for one note, or a batch with --from (C2 verified closure).",
+    )
+    p.add_argument("skill")
+    p.add_argument("id", nargs="?", help="feedback id (omit with --from)")
+    p.add_argument("--status", choices=STATUSES, help="required without --from")
+    p.add_argument("--note", help="disposition rationale; required without --from")
+    p.add_argument(
+        "--from",
+        dest="from_file",
+        metavar="FILE",
+        help="batch: a JSON array of {id, status, note, task, duplicate_of, receipt_id, "
+        "...} ('-' = stdin); every item is validated before any is written",
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="with --from: validate and report the plan, write nothing",
+    )
+    p.add_argument(
+        "--task",
+        help="local task reference, SKILL:task-NNNN, or portfolio:task-NNNN",
+    )
+    p.add_argument("--issue")
+    p.add_argument("--commit")
+    p.add_argument("--test")
+    p.add_argument("--duplicate-of")
+    p.add_argument(
+        "--upstream",
+        metavar="URL-OR-REF",
+        help="where the fix lands upstream (issue URL, fork task); links.upstream",
+    )
+    p.add_argument(
+        "--receipt-id",
+        help="passing verification receipt id required to reach resolved/preserve",
+    )
+    p.add_argument(
+        "--idempotency-key",
+        help="dedupe a keyed transition to a single ledger event",
+    )
+    p.add_argument(
+        "--privacy-reviewed",
+        action="store_true",
+        help="acknowledge likely-sensitive disposition content after review",
+    )
+    _identity_options(p)
+    p.add_argument("--json", action="store_true")
+    return p
+
+
+def _build_verify(prog: str) -> argparse.ArgumentParser:
+    p = _parser(prog, "Attach a verification receipt to a note (C2).")
+    p.add_argument("skill")
+    p.add_argument("id")
+    p.add_argument(
+        "--receipt", help="receipt JSON file (or use --release with --test or --doc)"
+    )
+    p.add_argument(
+        "--release",
+        metavar="X",
+        help="release receipt: version X with a dated `## X — YYYY-MM-DD` CHANGELOG heading",
+    )
+    p.add_argument(
+        "--test",
+        metavar="ID",
+        help="release receipt: the passing test (path[::name]); its file digest is bound",
+    )
+    p.add_argument(
+        "--doc",
+        metavar="PATH",
+        help="resolution receipt for a released documentation file when the linked done task names no test",
+    )
+    p.add_argument(
+        "--purpose",
+        choices=("resolution", "preservation"),
+        help="release receipt purpose (default resolution)",
+    )
+    p.add_argument("--json", action="store_true")
+    return p
+
+
+def _build_gate(prog: str) -> argparse.ArgumentParser:
+    p = _parser(
+        prog, "Fail (exit 5) while a note dated in a release window is still open."
+    )
+    p.add_argument("skill")
+    p.add_argument(
+        "--since", metavar="DATE", help="notes dated on/after DATE (YYYY-MM-DD)"
+    )
+    p.add_argument("--until", metavar="DATE", help="with --since: exclusive upper date")
+    p.add_argument(
+        "--release",
+        metavar="X",
+        help="notes from the previous release's date up to release X's date (CHANGELOG)",
+    )
+    p.add_argument("--json", action="store_true")
+    return p
+
+
+def _build_reopen(prog: str) -> argparse.ArgumentParser:
+    p = _parser(prog, "Reopen a closed note on recorded recurrence (C2).")
+    p.add_argument("skill")
+    p.add_argument("id")
+    p.add_argument("--recurrence", required=True)
+    p.add_argument("--receipt-id", required=True)
+    _identity_options(p)
+    p.add_argument("--json", action="store_true")
+    return p
+
+
+def _build_closeout(prog: str) -> argparse.ArgumentParser:
+    p = _parser(prog, "Declared versus verified closure report for one skill (C2).")
+    p.add_argument("--skill", required=True)
+    p.add_argument("--json", action="store_true")
+    return p
+
+
+PARSER_SPECS: dict[str, ParserSpec] = {
+    "triage": ParserSpec(_build_triage),
+    "verify": ParserSpec(_build_verify),
+    "gate": ParserSpec(_build_gate),
+    "reopen": ParserSpec(_build_reopen),
+    "closeout": ParserSpec(_build_closeout),
+}

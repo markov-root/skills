@@ -1,3 +1,16 @@
+---
+schema_version: 2
+id: "prompt-engineering-provider-matrix"
+uid: "knowledge-prompt-engineering-provider-matrix"
+title: "Provider-version matrix (dated, re-checkable)"
+role: "knowledge"
+status: "current"
+summary: "Summarize provider guidance at its stated review date; re-check the primary sources for present behavior."
+created: "2026-08-14"
+updated: "2026-08-14"
+owner: "prompt-engineering"
+---
+
 # Provider-version matrix (dated, re-checkable)
 
 **This is the fastest-drifting doc in the skill.** Model IDs, thinking defaults, effort levels,

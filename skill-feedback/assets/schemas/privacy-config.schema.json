@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://home.lab/schemas/skill-feedback/privacy-config-v3.json",
+  "$id": "https://github.com/markov-root/skills/schemas/skill-feedback/privacy-config-v3.json",
   "title": "Skill Feedback Privacy Configuration v3",
   "type": "object",
   "required": [

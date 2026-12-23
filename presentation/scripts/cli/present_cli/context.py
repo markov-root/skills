@@ -183,12 +183,12 @@ def now_iso() -> str:
     )
 
 
-def engineering_cli() -> str | None:
-    """The software-engineering `engineering` command; PRESENT_ENGINEERING overrides ('' disables)."""
-    override = os.environ.get("PRESENT_ENGINEERING")
+def documentation_cli() -> str | None:
+    """The `documentation` command (records; ADR 0008); PRESENT_DOCUMENTATION overrides ('' disables)."""
+    override = os.environ.get("PRESENT_DOCUMENTATION")
     if override is not None:
         return override or None
-    return shutil.which("engineering")
+    return shutil.which("documentation")
 
 
 def skill_feedback_cli() -> str | None:

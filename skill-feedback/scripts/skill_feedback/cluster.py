@@ -36,7 +36,10 @@ import re
 CLUSTER_VERSION = 1
 DEFAULT_THRESHOLD = 0.25
 ACTIONABLE_KINDS = ("friction", "bug", "wish", "idea")
-OPEN_STATUSES = ("open", "planned")
+# Task 0077 AC-1: one definition of open. A planned note has been triaged to a
+# task, so it is counted separately (``PLANNED_STATUSES``), never as open.
+OPEN_STATUSES = ("open",)
+PLANNED_STATUSES = ("planned",)
 TOP_TERMS = 5
 # Small candidate sets would make every shared word look common (IDF near zero),
 # so IDF is computed as if over at least this many notes.
@@ -61,12 +64,14 @@ _SHOWABLE_TERM = re.compile(r"[a-z][a-z-]{2,23}")
 _SUFFIXES = ("ing", "ed", "es", "s")
 
 
-def open_actionable(entries: list[dict]) -> list[dict]:
-    """Open or planned friction/bug/wish/idea notes: the clustering universe."""
+def open_actionable(
+    entries: list[dict], statuses: tuple[str, ...] = OPEN_STATUSES
+) -> list[dict]:
+    """Friction/bug/wish/idea notes in *statuses* (default: open only)."""
     return [
         entry
         for entry in entries
-        if entry.get("status") in OPEN_STATUSES and entry.get("kind") in ACTIONABLE_KINDS
+        if entry.get("status") in statuses and entry.get("kind") in ACTIONABLE_KINDS
     ]
 
 
@@ -103,13 +108,14 @@ def _feature_term(feature: str | None) -> str | None:
 
 
 def cluster_notes(
-    notes: list[dict], *, threshold: float = DEFAULT_THRESHOLD
+    notes: list[dict], *, threshold: float = DEFAULT_THRESHOLD, one_group: bool = False
 ) -> list[dict]:
     """Group *notes* (dicts with ``id``, ``date``, ``feature``, ``text``).
 
     Returns every group, singletons included, as dicts with ``ids``, ``count``,
     ``first_date``, ``last_date``, ``features`` and ``terms`` (shared, body-derived;
-    callers must gate their display).
+    callers must gate their display). With *one_group* every note joins a single
+    group whatever its similarity (task 0077: drafting from chosen note ids).
     """
     ordered = sorted(notes, key=lambda note: (note.get("date") or "", note["id"]))
     term_sets: list[set[str]] = []
@@ -155,6 +161,8 @@ def cluster_notes(
                 if root_left != root_right:
                     parent[max(root_left, root_right)] = min(root_left, root_right)
 
+    if one_group:
+        parent = [0] * count
     members: dict[int, list[int]] = {}
     for index in range(count):
         members.setdefault(find(index), []).append(index)

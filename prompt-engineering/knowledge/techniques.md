@@ -1,3 +1,16 @@
+---
+schema_version: 2
+id: "prompt-engineering-techniques"
+uid: "knowledge-prompt-engineering-techniques"
+title: "Technique catalog"
+role: "knowledge"
+status: "current"
+summary: "Select prompting techniques against evidence rather than stacking them by default."
+created: "2026-08-02"
+updated: "2026-08-02"
+owner: "prompt-engineering"
+---
+
 # Technique catalog
 
 Synthesized from Anthropic, Google (Boonstra 2025), and IBM (2026) guidance, reconciled with 2025-2026
@@ -58,6 +71,20 @@ the simplest technique that could work; add complexity only when an eval shows i
 - **Reflexion** — model critiques and revises its own prior output. _When:_ iterative refinement with a
   _clear rubric_. **Warning:** self-critique is a weak _verifier_ for reasoning/planning (Stechly 2025)
   — use an external/sound check, not "grade yourself," when correctness matters.
+- **Adversarial external verifier** — a separate call whose job is to refute an output, not review
+  it: the sound external check the self-critique warning above calls for (Stechly 2025). _When:_
+  correctness matters and the producer's own check or green tests are the only evidence. _Template:_
+
+  ```text
+  Try to break this. Default to REFUTED if unsure.
+  Artifact: <output or diff>. Contract: <inputs, outputs, error cases>.
+  Return REFUTED with a concrete failing input, expected and actual result,
+  or NO COUNTEREXAMPLE FOUND with the cases you tried.
+  Optional: check that <paired reader/writer> returns the same keys and error shapes.
+  ```
+
+  "No counterexample" is not proof. Anecdote only: on 2026-08-15 this framing found two contract
+  bugs that a neutral review and green tests missed.
 
 ## Role, context & framing
 

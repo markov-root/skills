@@ -3,7 +3,7 @@
 from doc2md.core.application import ConvertService
 from doc2md.core.models import ConversionPolicy, ConversionResult, SourceDocument
 
-__version__ = "0.3.0"
+__version__ = "0.4.1"
 
 __all__ = [
     "ConversionPolicy",

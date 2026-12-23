@@ -5,5 +5,12 @@
       "runner": "exec",
       "path": "scripts/present"
     }
+  },
+  "components": {
+    "deck-components": {
+      "commands": ["present"],
+      "version_source": "scripts/cli/present_cli/deck/components.py",
+      "changelog": "scripts/cli/present_cli/deck/COMPONENTS-CHANGELOG.md"
+    }
   }
 }

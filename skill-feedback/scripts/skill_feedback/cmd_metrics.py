@@ -33,11 +33,12 @@ from .read_common import _latest_dispositions, _timestamp
 from .read_metrics import (
     COLLAPSE_WINDOW_DAYS,
     LEVEL_BY_CODE,
-    distribution,
     latest_ratings,
+    legacy_praise_report,
     new_note_counts,
-    rating_code,
     rating_effect,
+    rating_summary,
+    split_legacy_praise,
     usage_collapse,
 )
 from .read_model import (
@@ -46,6 +47,13 @@ from .read_model import (
     authoritative_entries,
 )
 from .storage import _read_events
+from .cli_options import (
+    ParserSpec,
+    _parser,
+)
+from .read_metrics import (
+    EFFECT_MINIMUM_RATINGS,
+)
 
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 DIGEST_VERSION = 1
@@ -88,12 +96,14 @@ def _skill_digest(
     since: datetime,
     until: datetime,
 ) -> dict:
-    codes = [
-        rating_code(event)
-        for event in ratings
-        if (event.get("skill") or {}).get("name") == skill and _in(event, since, until)
-    ]
-    rated = distribution(codes)
+    rated = rating_summary(
+        [
+            event
+            for event in ratings
+            if (event.get("skill") or {}).get("name") == skill
+            and _in(event, since, until)
+        ]
+    )
     follow = {"resolved": 0, "acted_upon": 0, "tasked_open": 0, "task_done": 0}
     groups = {"new": 0, "grown": 0, "new_ids": []}
     since_day = since.date().isoformat()
@@ -130,6 +140,16 @@ def _skill_digest(
             "unknown": rated["unknown"],
             "median": rated["median"],
             "median_code": rated["median_code"],
+            "median_withheld": rated["median_withheld"],
+            "by_source": {
+                source: {
+                    "count": part["ratings"],
+                    "unknown": part["unknown"],
+                    "median": part["median"],
+                    "median_code": part["median_code"],
+                }
+                for source, part in rated["by_source"].items()
+            },
         },
         "follow_through": follow,
         "note_groups": groups,
@@ -157,6 +177,11 @@ def build_digest(args: argparse.Namespace) -> dict:
         raise UsageError("--since must be earlier than --until")
     skills = [_validate_skill_name(name) for name in args.skill or []]
     events = _events(args.include_test)
+    # Task 0085: pre-ADR-0023 praise stays out of the note counts by default.
+    include_legacy = getattr(args, "include_legacy_praise", False)
+    kept, legacy = split_legacy_praise(events)
+    if not include_legacy:
+        events = kept
     ratings = latest_ratings(events)
     notes = new_note_counts(events, after=since, before=until)
     dispositions = _latest_dispositions(events)
@@ -205,9 +230,19 @@ def build_digest(args: argparse.Namespace) -> dict:
         "skills": reports,
         "resolved_since": {"total": sum(resolved.values()), "by_skill": resolved},
         "note_errors": errors,
+        "excluded": {
+            "legacy_praise": legacy_praise_report(
+                legacy,
+                included=include_legacy,
+                skills=set(skills),
+                after=since,
+                before=until,
+            )
+        },
         "rules": {
             "origin": "test-origin events excluded unless --include-test",
-            "ratings": "latest rating per session; lower median; unknown counted apart",
+            "ratings": "latest rating per session; lower median; unknown counted apart; "
+            "by_source per source tier, blended median withheld when sources differ",
             "follow_through": "resolved/acted_upon: latest disposition inside the "
             "window; tasked_open/task_done: current counts",
             "note_groups": f"cluster groups of >= {MIN_GROUP} open notes whose newest "
@@ -249,7 +284,18 @@ def _digest_text(digest: dict) -> list[str]:
         )
         lines.append(
             f"  ratings: {rated['count']} (unknown {rated['unknown']}), median {median}"
+            + (f" [withheld: {rated['median_withheld']}]" if rated["median_withheld"] else "")
         )
+        for source, part in rated["by_source"].items():
+            part_median = (
+                f"{part['median']} ({LEVEL_BY_CODE[part['median_code']].signed})"
+                if part["median"]
+                else "-"
+            )
+            lines.append(
+                f"    {source}: {part['count']} (unknown {part['unknown']}), "
+                f"median {part_median}"
+            )
         follow = report["follow_through"]
         lines.append(
             f"  follow-through: resolved {follow['resolved']}, acted upon "
@@ -271,6 +317,12 @@ def _digest_text(digest: dict) -> list[str]:
             lines.append("  notes: unreadable (see --json note_errors)")
     if not digest["skills"]:
         lines.append("no recorded activity in the window")
+    legacy = digest["excluded"]["legacy_praise"]
+    if legacy["count"]:
+        lines.append(
+            f"excluded: {legacy['count']} praise note(s) recorded before "
+            f"{legacy['cutoff_exclusive']} (--include-legacy-praise restores them)"
+        )
     lines.append(resolved_line(digest))
     return lines
 
@@ -442,3 +494,97 @@ def cmd_lessons(args: argparse.Namespace) -> int:
         )
     return 0
 
+
+# ---------------------------------------------------------------------------
+# Parser specs (task 0087): this family's parsers live beside its handlers;
+# `commands` collects PARSER_SPECS into the one command registry.
+# ---------------------------------------------------------------------------
+
+
+def _build_digest(prog: str) -> argparse.ArgumentParser:
+    p = _parser(
+        prog,
+        "Counts since a date per skill: new notes by kind, ratings and median level, "
+        "notes resolved or acted upon, new open-note groups, and features whose use "
+        "stopped. Numbers only.",
+    )
+    p.add_argument("--since", required=True, help="inclusive start date YYYY-MM-DD")
+    p.add_argument("--until", help="exclusive end date YYYY-MM-DD (default: now)")
+    p.add_argument("--skill", action="append", help="limit to these skills")
+    p.add_argument(
+        "--include-test",
+        action="store_true",
+        help="include events whose origin is test (excluded by default)",
+    )
+    p.add_argument(
+        "--include-legacy-praise",
+        action="store_true",
+        help="count praise recorded before ADR 0023 (2026-11-21); excluded by default "
+        "and reported under excluded.legacy_praise",
+    )
+    p.add_argument(
+        "--brief",
+        action="store_true",
+        help="print one 'N reported notes resolved since DATE' line (SessionStart hook)",
+    )
+    p.add_argument("--json", action="store_true")
+    return p
+
+
+def _build_lesson(prog: str) -> argparse.ArgumentParser:
+    p = _parser(
+        prog,
+        "Write a lesson record (ADR 0023 D7): a new file in the skill's docs/lessons/ "
+        "linking observation ids and the change (FILE@COMMIT) it led to.",
+    )
+    p.add_argument("action", choices=("new",))
+    p.add_argument("skill")
+    p.add_argument("--title", required=True)
+    p.add_argument(
+        "--observations", required=True, help="comma-separated observation ids (fb-...)"
+    )
+    p.add_argument(
+        "--change",
+        required=True,
+        help="FILE@COMMIT in the skill's git repository (read-only git)",
+    )
+    p.add_argument(
+        "--capability",
+        help="capability whose ratings measure the effect (default: SKILL)",
+    )
+    p.add_argument(
+        "--owner", help="lesson owner (default: $SKILL_FEEDBACK_BY or agent)"
+    )
+    p.add_argument("--json", action="store_true")
+    return p
+
+
+def _build_lessons(prog: str) -> argparse.ArgumentParser:
+    p = _parser(
+        prog,
+        "List a skill's lessons with the measured effect: the linked capability's "
+        "rating distribution before and after the change's commit date, or "
+        "'not yet measurable'.",
+    )
+    p.add_argument("skill")
+    p.add_argument(
+        "--minimum",
+        type=int,
+        default=EFFECT_MINIMUM_RATINGS,
+        help=f"rated (non-unknown) ratings needed on each side (default "
+        f"{EFFECT_MINIMUM_RATINGS})",
+    )
+    p.add_argument(
+        "--include-test",
+        action="store_true",
+        help="include events whose origin is test (excluded by default)",
+    )
+    p.add_argument("--json", action="store_true")
+    return p
+
+
+PARSER_SPECS: dict[str, ParserSpec] = {
+    "digest": ParserSpec(_build_digest),
+    "lesson": ParserSpec(_build_lesson),
+    "lessons": ParserSpec(_build_lessons),
+}

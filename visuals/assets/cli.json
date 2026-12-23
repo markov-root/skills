@@ -5,5 +5,13 @@
       "runner": "exec",
       "path": "scripts/visuals"
     }
-  }
+  },
+  "compat": [
+    {
+      "surface": "visuals image <slug>",
+      "replaced_by": "visuals image store <slug>",
+      "remove_when": "Project-store callers have migrated and a breaking release explicitly drops the shorthand.",
+      "owner": "visuals dev factory"
+    }
+  ]
 }

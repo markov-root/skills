@@ -1,6 +1,6 @@
 """Scaffold capability domain: `visuals new` emits contract wiring only.
 
-Task 0006. This module is the domain behind `new_cmd.py` (the command
+Task 0006. This module is the domain behind `scaffold_cmd.py` (the command
 adapter); it never imports a handler, the dispatcher, or another domain's
 adapter (architecture doc, "Dependency direction"). `config` is the contract
 layer; `theme` is consumed lazily inside the one function that needs it, per
@@ -124,7 +124,7 @@ def select_profile(kind: str, config_resolved) -> ProfileSelection:
     )
 
 
-def _check_slug(slug: str) -> list[str]:
+def check_slug(slug: str) -> list[str]:
     """Validate the slug as a project-relative path; return its segments.
 
     One or more safe segments (`family/demo` is the nested-visual-family
@@ -150,7 +150,7 @@ def visuals_dir_of(config_resolved) -> Path:
     return Path(config_resolved.root) / VISUALS_DIR
 
 
-def _template(name: str) -> str:
+def template(name: str) -> str:
     path = SCAFFOLD_ASSETS / name
     if not path.is_file():
         raise ScaffoldRefused(f"scaffold template missing: {path}", exit_code=1)
@@ -224,7 +224,7 @@ def plan_scaffold(config_resolved, kind: str, slug: str, force: bool) -> Scaffol
         raise ScaffoldRefused(
             f"unknown kind {kind!r}; one of: {', '.join(KINDS)}", exit_code=2
         )
-    parts = _check_slug(slug)
+    parts = check_slug(slug)
 
     base = visuals_dir_of(config_resolved)
     visual_dir = base.joinpath(*parts)
@@ -249,16 +249,16 @@ def plan_scaffold(config_resolved, kind: str, slug: str, force: bool) -> Scaffol
     href = _theme_link_href(depth)
 
     brief = (
-        _template("BRIEF.md.tmpl")
+        template("brief.md.tmpl")
         .replace("{{SLUG}}", slug)
         .replace("{{PROFILE}}", profile.name)
         .replace("{{BASIS}}", profile.basis)
         .replace("{{KIND}}", kind)
     )
-    master = _template("index.html.tmpl").replace("{{SLUG}}", slug).replace(
+    master = template("index.html.tmpl").replace("{{SLUG}}", slug).replace(
         "{{THEME_REL}}", href
     )
-    manifest = _template("frames.txt.tmpl")
+    manifest = template("frames.txt.tmpl")
 
     writes: list[tuple[Path, str]] = []
     skipped: list[tuple[Path, str]] = []

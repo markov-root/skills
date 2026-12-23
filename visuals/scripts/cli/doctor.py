@@ -5,8 +5,7 @@ Per-item verdicts:
   browser            Chrome or Chromium presence and version (required)
   python3            the resolved interpreter and its version (required)
   uv                 the resolved uv and its version (required)
-  image-generation   the generative delegate, capability-detected (optional,
-                     honest degradation per ADR 0006)
+  raster tools       Codex and local image tools (optional for rendering)
   project config     visuals.toml resolved by walking up from the working
                      directory, when one exists (optional)
 
@@ -34,16 +33,7 @@ BROWSER_CANDIDATES = (
     "chromium-browser",
 )
 
-# Delegate detection constants live in the capability domain (cli/delegate.py)
-# — the single source shared with the `visuals image` shim, so the two can
-# never drift (audit F7 discipline). Re-exported here for the module's own
-# check wrapper and for tests that monkeypatch them on doctor.
-from delegate import (  # noqa: E402  (constants block, before code)
-    DELEGATE_COMMAND_NAMES,
-    DELEGATE_ENTRYPOINTS,
-    DELEGATE_INSTALL_CANDIDATES,
-)
-import delegate as _delegate  # noqa: E402
+from image_common import TOOLS
 
 CONFIG_NAME = "visuals.toml"
 KNOWN_CONFIG_SCHEMA_VERSIONS = ("1",)
@@ -125,46 +115,14 @@ def check_uv() -> dict:
     }
 
 
-def delegate_on_path() -> str | None:
-    """Resolve the delegate as a PATH command, if the machine exposes one."""
-    return _delegate.delegate_on_path(command_names=DELEGATE_COMMAND_NAMES)
-
-
-def check_delegate() -> dict:
-    """Thin wrapper over the capability-domain detection (cli/delegate.py);
-    the module constants above stay the monkeypatchable seam for tests."""
-    found = _delegate.resolve_delegate(
-        candidates=DELEGATE_INSTALL_CANDIDATES,
-        command_names=DELEGATE_COMMAND_NAMES,
-    )
-    if found:
-        if found.kind == "entrypoint":
-            return {
-                "name": "image-generation",
-                "status": "ok",
-                "required": False,
-                "detail": f"delegate available ({found.location})",
-            }
-        return {
-            "name": "image-generation",
-            "status": "ok",
-            "required": False,
-            "detail": f"delegate available on PATH ({found.location})",
-        }
-    # The unavailable message stays byte-identical to the pre-refactor report;
-    # delegate.missing_detail is the image shim's richer variant (it names the
-    # install command), while doctor reports absence without advice.
-    return {
-        "name": "image-generation",
-        "status": "unavailable",
-        "required": False,
-        "detail": "delegate not installed (checked "
-        + ", ".join(str(c) for c in DELEGATE_INSTALL_CANDIDATES)
-        + "; no "
-        + "/".join(DELEGATE_COMMAND_NAMES)
-        + " on PATH)"
-        + "; generative commands degrade honestly per ADR 0006",
-    }
+def check_raster_tools() -> list[dict]:
+    """Report installed executables without probing credentials or invoking providers."""
+    return [
+        {"name": tool.name, "status": "ok" if path else "unavailable", "required": False,
+         "detail": f"{path or tool.executable + ' not on PATH'} ({tool.purpose})"}
+        for tool in TOOLS
+        for path in [shutil.which(tool.executable)]
+    ]
 
 
 def find_project_config() -> Path | None:
@@ -216,13 +174,12 @@ CHECKS = (
     check_browser,
     check_python3,
     check_uv,
-    check_delegate,
     check_project_config,
 )
 
 
 def run_checks() -> list[dict]:
-    return [check() for check in CHECKS]
+    return [check() for check in CHECKS] + check_raster_tools()
 
 
 def verdict(items: list[dict]) -> tuple[bool, list[str]]:

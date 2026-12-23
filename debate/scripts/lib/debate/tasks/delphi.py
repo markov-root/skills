@@ -195,9 +195,7 @@ class DelphiTask(DebateTask):
     name = "delphi"
 
     def __init__(self, spec: dict, prompts_dir=None, *, resolved_prompts=None):
-        super().__init__(
-            spec["id"], prompts_dir=prompts_dir, resolved_prompts=resolved_prompts
-        )
+        super().__init__(spec["id"], prompts_dir=prompts_dir, resolved_prompts=resolved_prompts)
         self.spec = spec
 
     def context_text(self) -> str:

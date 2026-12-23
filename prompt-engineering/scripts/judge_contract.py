@@ -3,11 +3,8 @@
 
 from __future__ import annotations
 
-import argparse
-import json
 import re
 import sys
-from pathlib import Path
 
 ID_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
 MODES = {"pointwise", "pairwise", "ranking", "reference-based"}
@@ -25,11 +22,6 @@ REQUIRED_BIASES = {
 
 def non_empty_string(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
-
-
-def load(path: Path):
-    with path.open(encoding="utf-8") as handle:
-        return json.load(handle)
 
 
 def validate_rubric(rubric: object) -> list[str]:
@@ -216,20 +208,18 @@ def validate_fixtures(fixtures: object, rubric_id: str) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("rubric", type=Path)
-    parser.add_argument("fixtures", type=Path)
-    parser.add_argument("--json", action="store_true")
-    args = parser.parse_args(argv)
+    from contract_io import contract_parser, load_json, render_contract
+
+    args = contract_parser(__doc__, "rubric", "fixtures").parse_args(argv)
     rubric: object = {}
     fixtures: object = []
     try:
-        rubric = load(args.rubric)
-        fixtures = load(args.fixtures)
+        rubric = load_json(args.rubric)
+        fixtures = load_json(args.fixtures)
         errors = validate_rubric(rubric)
         if not errors:
             errors.extend(validate_fixtures(fixtures, rubric["rubric_id"]))
-    except (OSError, TypeError, ValueError, json.JSONDecodeError) as exc:
+    except (OSError, TypeError, ValueError) as exc:
         errors = [f"validation error: {exc}"]
     result = {
         "ok": not errors,
@@ -241,18 +231,13 @@ def main(argv: list[str] | None = None) -> int:
         else [],
         "errors": errors,
     }
-    if args.json:
-        print(json.dumps(result, indent=2))
-    elif errors:
-        for error in errors:
-            print(f"judge-contract: {error}", file=sys.stderr)
-    else:
-        print(
-            f"judge-contract: ok · {result['criteria']} criteria · "
-            f"{result['fixtures']} fixtures · {len(result['biases'])} bias classes"
-        )
-    return 0 if not errors else 1
+    return render_contract(
+        "judge-contract", result, args.json,
+        lambda data: f"{data['criteria']} criteria · {data['fixtures']} fixtures · "
+        f"{len(data['biases'])} bias classes",
+    )
 
 
 if __name__ == "__main__":
+    sys.dont_write_bytecode = True
     raise SystemExit(main())

@@ -1,3 +1,16 @@
+---
+schema_version: 2
+id: "prompt-engineering-checklist"
+uid: "knowledge-prompt-engineering-checklist"
+title: "Pre-flight checklist"
+role: "knowledge"
+status: "current"
+summary: "Verify a prompt is ready to test: task, context, examples, failure states, and output contract."
+created: "2026-08-02"
+updated: "2026-08-02"
+owner: "prompt-engineering"
+---
+
 # Pre-flight checklist
 
 Run before shipping a non-trivial prompt. Fast; catches most failures.
@@ -50,7 +63,8 @@ Run before shipping a non-trivial prompt. Fast; catches most failures.
 ## Myths removed
 
 - [ ] No tipping/threats, no politeness-for-accuracy.
-- [ ] No self-critique used as a correctness _verifier_ (rubric polish only).
+- [ ] No self-critique used as a correctness _verifier_ (rubric polish only); correctness gates use
+      an external verifier (`techniques.md`, adversarial external verifier).
 - [ ] Not overloaded into one mega-prompt; decomposed/chained if multi-step.
 - [ ] Judgment instructions state both sides of material trade-offs; hard limits remain runtime rules.
 

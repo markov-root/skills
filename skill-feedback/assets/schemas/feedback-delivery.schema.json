@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://home.lab/schemas/skill-feedback/delivery-v1.json",
+  "$id": "https://github.com/markov-root/skills/schemas/skill-feedback/delivery-v1.json",
   "title": "Skill Feedback Delivery Dispositions v1",
   "type": "object",
   "additionalProperties": {

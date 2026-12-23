@@ -269,7 +269,8 @@ def apply(env, supplied):
             )
         if current["conflicts"]:
             raise Refusal(
-                "plan has unresolved conflicts; each conflict names its resolution"
+                "plan has unresolved conflicts; each conflict names its resolution",
+                conflicts=current["conflicts"],
             )
         src = current["source"]
         state = env.state()

@@ -54,7 +54,7 @@ def release():
 
 
 def parser():
-    root = argparse.ArgumentParser(description=__doc__)
+    root = argparse.ArgumentParser(prog="skill-manager", description=__doc__)
     root.add_argument(
         "--version", action="version", version=f"skill-manager {release()}"
     )
@@ -302,9 +302,56 @@ def installed_roots(result):
     return roots
 
 
+def resolve_source(env, value, installed=False):
+    """Resolve a skill name or workspace directory to its artifact (task 0015).
+
+    An artifact directory (holding SKILL.md) is used as given. A workspace directory resolves to
+    its single ``public/`` or ``<name>/`` artifact. A bare name resolves to the hub copy for verbs
+    that act on the installed copy, else to the one source the Manager's receipts track. Anything
+    else is refused with the candidate paths.
+    """
+    path = Path(value).expanduser()
+    if (path / "SKILL.md").is_file():
+        return path
+    name = path.name
+    candidates = []
+    if path.is_dir():
+        candidates = [
+            c for c in (path / "public", path / name) if (c / "SKILL.md").is_file()
+        ]
+    bare = str(value) == name and name not in ("", ".", "..")
+    if not candidates and bare:
+        hub = env.shared / name
+        record = env.state()["skills"].get(name) or {}
+        tracked = record.get("source", {}).get("path")
+        if installed and (hub / "SKILL.md").is_file():
+            candidates = [hub]
+        elif tracked and (Path(tracked) / "SKILL.md").is_file():
+            candidates = [Path(tracked)]
+        elif (hub / "SKILL.md").is_file():
+            candidates = [hub]
+    if len(candidates) == 1:
+        print(f"skill-manager: resolved {value} to {candidates[0].absolute()}", file=sys.stderr)
+        return candidates[0].absolute()
+    if candidates:
+        raise Refusal(
+            f"{value} is ambiguous; pass one artifact path: "
+            + ", ".join(str(c.absolute()) for c in candidates),
+            candidates=[str(c.absolute()) for c in candidates],
+        )
+    raise Refusal(
+        f"no installable artifact found for {value}: it is not a directory holding SKILL.md, "
+        "a workspace with public/SKILL.md, a tracked source or a hub copy; pass the artifact "
+        "path, for example <skill>/public",
+        candidates=[],
+    )
+
+
 def execute(args):
     command = json.loads(args.skills_command) if args.skills_command else None
     env = Environment(args.scope, args.project_root, args.state_dir, command)
+    if getattr(args, "source", None) is not None:
+        args.source = resolve_source(env, args.source, installed=args.command == "cli")
     if args.command in ("list", "doctor"):
         result = inventory(env, args.name)
         roots = installed_roots(result)
@@ -535,6 +582,19 @@ def human(result):
                 )
     else:
         print(json.dumps(result, indent=2, ensure_ascii=False))
+    if result.get("status") == "refused":
+        human_refusal(result)
+
+
+def human_refusal(result, cap=5):
+    """Name each conflict, its files (capped) and its fix on stderr (task 0016)."""
+    for c in result.get("conflicts", []):
+        files = c.get("files", []) + c.get("installed_only", [])
+        more = f" (+{len(files) - cap} more)" if len(files) > cap else ""
+        print(f"CONFLICT {c['reason']}: {c['path']}", file=sys.stderr)
+        if files:
+            print(f"  files: {', '.join(files[:cap])}{more}", file=sys.stderr)
+        print(f"  fix: {c['resolution']}", file=sys.stderr)
 
 
 def main(argv=None):
@@ -543,7 +603,8 @@ def main(argv=None):
         result, code = execute(args)
     except (Refusal, OSError, ValueError, RuntimeError) as exc:
         # RuntimeError: Path.resolve() on a symlink loop is bad input, not a defect.
-        result, code = {"status": "refused", "error": str(exc)}, 3
+        details = getattr(exc, "details", {})
+        result, code = {"status": "refused", "error": str(exc), **details}, 3
     except (KeyError, TypeError, AttributeError) as exc:
         # Not a policy refusal: a malformed input file or a Manager defect.
         result, code = (

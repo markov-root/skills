@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1 — 2026-12-18
+
+- The rubric's task frame names the process stage and allocation priorities, with a falsifiable allocation entry in the assumption log (task 0002).
+
+## 0.4.0 — 2026-12-15
+
+- `SKILL.md` is a router (149 to 101 lines); `knowledge/forward-questions.md` is the one place that says when to ask closing questions and when to ask none (tasks: 0003, 0004).
+
 ## 0.3.0 — 2026-08-19
 
 Add an evaluation & feedback contract (ADR 0003) — this skill has no

@@ -19,6 +19,8 @@ from pathlib import Path
 
 from .cluster import (
     CLUSTER_VERSION,
+    OPEN_STATUSES,
+    PLANNED_STATUSES,
     cluster_notes,
     open_actionable,
 )
@@ -30,16 +32,50 @@ from .read_model import (
     authoritative_entries,
 )
 from .storage import LedgerIndexOnce
+from .cli_options import (
+    ParserSpec,
+    _parser,
+)
+from .cluster import (
+    DEFAULT_THRESHOLD,
+)
+from .model import (
+    _positive_int,
+)
 
 _TASK_FILE = re.compile(r"^(\d{4})-.*\.md$")
 
 
 def _candidates(entries: list[dict], *, include_tasked: bool) -> tuple[list[dict], int]:
-    universe = open_actionable(entries)
+    """Open notes without a task link; with include_tasked, also tasked and planned.
+
+    Task 0077: planned notes are triaged, so they are never candidates by default
+    and never counted as open; --include-tasked brings them back for re-grouping.
+    """
     if include_tasked:
-        return universe, 0
+        return open_actionable(entries, OPEN_STATUSES + PLANNED_STATUSES), 0
+    universe = open_actionable(entries)
     kept = [entry for entry in universe if not (entry.get("links") or {}).get("task")]
     return kept, len(universe) - len(kept)
+
+
+def _chosen(entries: list[dict], ids: list[str]) -> list[dict]:
+    """The notes named by --ids: each must be an open or planned actionable note."""
+    eligible = {
+        entry["id"]: entry
+        for entry in open_actionable(entries, OPEN_STATUSES + PLANNED_STATUSES)
+    }
+    known = {entry["id"] for entry in entries}
+    unknown = [i for i in ids if i not in known]
+    if unknown:
+        raise UsageError(f"--ids: unknown feedback id(s): {', '.join(unknown)}")
+    ineligible = [i for i in ids if i not in eligible]
+    if ineligible:
+        raise UsageError(
+            "--ids: not an open or planned friction/bug/wish/idea note: "
+            + ", ".join(ineligible)
+        )
+    return [eligible[i] for i in dict.fromkeys(ids)]
 
 
 def _next_number(directory: Path) -> int:
@@ -66,6 +102,18 @@ def _triage_command(skill: str, ids: list[str], number: str) -> str:
     return (
         f'for id in {" ".join(ids)}; do skill-feedback triage {skill} "$id" '
         f'--status planned --task task-{number} --note "Grouped into task {number}"; done'
+    )
+
+
+def _grouping_line(skill: str, threshold: float | None) -> str:
+    if threshold is None:
+        return (
+            f"Chosen by note id with `skill-feedback cluster {skill} --ids ...` "
+            f"(cluster v{CLUSTER_VERSION}; not a similarity group)."
+        )
+    return (
+        f"Grouped by `skill-feedback cluster {skill}` (cluster v{CLUSTER_VERSION}, "
+        f"cosine\nthreshold {threshold})."
     )
 
 
@@ -155,8 +203,7 @@ engineering document contract allows; this banner is what marks it proposed).
 
 {source_lines}
 
-Grouped by `skill-feedback cluster {skill}` (cluster v{CLUSTER_VERSION}, cosine
-threshold {threshold}).{term_line} After review, link the notes to this task:
+{_grouping_line(skill, threshold)}{term_line} After review, link the notes to this task:
 
 ```bash
 {_triage_command(skill, group["ids"], number)}
@@ -217,25 +264,47 @@ def _skill_report(
     resolver: TaskStatusResolver,
 ) -> dict:
     universe = open_actionable(entries)
-    candidates, tasked = _candidates(entries, include_tasked=args.include_tasked)
+    chosen = getattr(args, "ids", None)
+    if chosen:
+        candidates, tasked = _chosen(entries, chosen), 0
+        groups = cluster_notes(candidates, one_group=True)
+        shown = groups
+    else:
+        candidates, tasked = _candidates(entries, include_tasked=args.include_tasked)
+        groups = cluster_notes(candidates, threshold=args.threshold)
+        shown = [group for group in groups if group["count"] >= args.min_size]
+    # Each group keeps its listing number, so `--group N` names the group that
+    # `cluster SKILL` (same options) printed as group N (task 0092 AC-4).
+    numbered = list(enumerate(shown, start=1))
+    selected = getattr(args, "group", None)
+    if selected is not None:
+        if selected > len(shown):
+            raise UsageError(
+                f"--group {selected}: {skill} lists {len(shown)} group(s) with these "
+                "options; run `skill-feedback cluster "
+                f"{skill}` to see their numbers"
+            )
+        numbered = [numbered[selected - 1]]
     notes = {entry["id"]: entry for entry in candidates}
-    groups = cluster_notes(candidates, threshold=args.threshold)
-    shown = [group for group in groups if group["count"] >= args.min_size]
     report = {
         "skill": skill,
         "open": len(universe),
+        "planned": len(open_actionable(entries, PLANNED_STATUSES)),
         "oldest_open": min((entry["date"] for entry in universe), default=None),
         "tasked_skipped": tasked,
         "candidates": len(candidates),
         "groups": [],
-        "ungrouped": sum(
-            group["count"] for group in groups if group["count"] < args.min_size
-        ),
+        "ungrouped": 0
+        if chosen
+        else sum(group["count"] for group in groups if group["count"] < args.min_size),
+        **({"chosen_ids": list(dict.fromkeys(chosen))} if chosen else {}),
+        **({"selected_group": selected} if selected is not None else {}),
     }
     directory = resolver.task_dirs(skill)[0] if resolver.task_dirs(skill) else None
     next_number = _next_number(directory) if directory is not None else 1
-    for group in shown:
+    for position, group in numbered:
         item = {
+            "group": position,
             "ids": group["ids"],
             "count": group["count"],
             "first_date": group["first_date"],
@@ -257,7 +326,7 @@ def _skill_report(
                         number=number,
                         group=group,
                         notes=notes,
-                        threshold=args.threshold,
+                        threshold=None if chosen else args.threshold,
                         terms=args.terms,
                     )
 
@@ -296,10 +365,24 @@ def cmd_cluster(args: argparse.Namespace) -> int:
         raise UsageError("--min-size must be at least 2")
     if not 0 < args.threshold <= 1:
         raise UsageError("--threshold must be in (0, 1]")
+    if args.ids is not None:
+        args.ids = [item.strip() for item in args.ids.split(",") if item.strip()]
+        if not args.ids:
+            raise UsageError("--ids needs at least one feedback id (a,b,c)")
+        if not args.skill:
+            raise UsageError("--ids names notes of one skill; give SKILL, not --all")
+        if args.include_tasked:
+            raise UsageError("--ids already chooses the notes; drop --include-tasked")
+    if getattr(args, "group", None) is not None:
+        if not args.skill:
+            raise UsageError("--group selects a group of one skill; give SKILL")
+        if args.ids is not None:
+            raise UsageError("--group and --ids both choose the notes; give one")
     skills = [_validate_skill_name(args.skill)] if args.skill else known_skills()
     ledger = LedgerIndexOnce()
     resolver = TaskStatusResolver()
     reports: list[dict] = []
+    planned_total = 0
     errors: dict[str, str] = {}
     for skill in skills:
         try:
@@ -310,6 +393,7 @@ def cmd_cluster(args: argparse.Namespace) -> int:
             errors[skill] = str(exc)
             continue
         report = _skill_report(skill, entries, args, resolver)
+        planned_total += report["planned"]
         if args.skill or report["open"]:
             reports.append(report)
     payload = {
@@ -329,13 +413,15 @@ def cmd_cluster(args: argparse.Namespace) -> int:
     for report in reports:
         print(
             f"{report['skill']:<24} open={report['open']:<4} "
+            f"planned={report['planned']:<4} "
             f"oldest={report['oldest_open'] or '-':<10} groups={len(report['groups'])} "
             f"(>= {args.min_size} notes) ungrouped={report['ungrouped']} "
             f"tasked-skipped={report['tasked_skipped']}"
         )
         if args.all and not args.draft_tasks:
             continue
-        for number, group in enumerate(report["groups"], start=1):
+        for group in report["groups"]:
+            number = group["group"]
             features = ", ".join(group["features"]) or "none"
             print(
                 f"  group {number} · {group['count']} notes · "
@@ -354,9 +440,11 @@ def cmd_cluster(args: argparse.Namespace) -> int:
                 print(f"    next: {draft['next']}")
     if args.all:
         total = sum(report["open"] for report in reports)
+        planned = planned_total
         groups = sum(len(report["groups"]) for report in reports)
         print(
-            f"\nportfolio: {total} open actionable notes, {groups} groups, "
+            f"\nportfolio: {total} open actionable notes ({planned} planned, "
+            f"not counted), {groups} groups, "
             f"{len(reports)} skills with open notes"
         )
     if args.draft_tasks and not args.apply:
@@ -364,3 +452,73 @@ def cmd_cluster(args: argparse.Namespace) -> int:
     for name, message in errors.items():
         print(f"warning: {name}: {message}", file=sys.stderr)
     return 0 if not errors else 1
+
+
+# ---------------------------------------------------------------------------
+# Parser specs (task 0087): this family's parsers live beside its handlers;
+# `commands` collects PARSER_SPECS into the one command registry.
+# ---------------------------------------------------------------------------
+
+
+def _build_cluster(prog: str) -> argparse.ArgumentParser:
+    p = _parser(
+        prog,
+        "Group a skill's open friction/bug/wish/idea notes by feature and word overlap; "
+        "optionally draft one proposed task per group.",
+    )
+    p.add_argument("skill", nargs="?", help="skill to cluster")
+    p.add_argument(
+        "--all", action="store_true", help="every skill: one portfolio line each"
+    )
+    p.add_argument(
+        "--include-tasked",
+        action="store_true",
+        help="also cluster notes already linked to a task, planned ones included",
+    )
+    p.add_argument(
+        "--threshold",
+        type=float,
+        default=DEFAULT_THRESHOLD,
+        help=f"cosine similarity joining two notes (default {DEFAULT_THRESHOLD})",
+    )
+    p.add_argument(
+        "--min-size",
+        type=int,
+        default=2,
+        help="smallest group reported or drafted (default 2)",
+    )
+    p.add_argument(
+        "--terms",
+        action="store_true",
+        help="show each group's shared terms (body-derived; opt-in per ADR 0017)",
+    )
+    p.add_argument(
+        "--draft-tasks",
+        action="store_true",
+        help="draft one proposed task per group (dry run unless --apply)",
+    )
+    p.add_argument(
+        "--apply",
+        action="store_true",
+        help="with --draft-tasks: write the drafts (never overwrites, never triages)",
+    )
+    p.add_argument(
+        "--ids",
+        metavar="ID,ID,...",
+        help="form one group from these open or planned notes of SKILL, whatever "
+        "their similarity (with --draft-tasks: draft one task from them)",
+    )
+    p.add_argument(
+        "--group",
+        type=_positive_int,
+        metavar="N",
+        help="only group N as numbered by `cluster SKILL` with the same options "
+        "(with --draft-tasks: draft that group alone)",
+    )
+    p.add_argument("--json", action="store_true")
+    return p
+
+
+PARSER_SPECS: dict[str, ParserSpec] = {
+    "cluster": ParserSpec(_build_cluster),
+}

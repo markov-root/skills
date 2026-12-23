@@ -1,3 +1,16 @@
+---
+schema_version: 2
+id: "prompt-engineering-translation-localization"
+uid: "knowledge-prompt-engineering-translation-localization"
+title: "Translation and localization prompting"
+role: "knowledge"
+status: "current"
+summary: "Specify locale, terminology, context, immutable tokens, and translation QA."
+created: "2026-08-02"
+updated: "2026-08-02"
+owner: "prompt-engineering"
+---
+
 # Translation and localization prompting
 
 **Route:** `translation_localization`. Use for faithful translation, software

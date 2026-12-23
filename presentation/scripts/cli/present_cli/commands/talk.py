@@ -17,7 +17,7 @@ from ..console import Effects, Result, leaf
 from ..context import (
     TALK_FILE,
     Repo,
-    engineering_cli,
+    documentation_cli,
     load_talk,
     require_repo,
     require_talk,
@@ -169,7 +169,7 @@ project:
 
 checks:
   document-validate:
-    command: ["engineering", "document", "validate", "--project-root", "."]
+    command: ["documentation", "validate", "--project-root", "."]
     applies_to: ["**/*.md", "/engineering.yaml"]
     timeout_seconds: 120
 
@@ -219,8 +219,8 @@ Reading order for anyone picking this talk up:
 2. `0001-outline.md` — beats and time budget per module. It locks before prose.
 3. `../audience/talk.yaml` and `../audience/promised.md` — the facts and what was promised.
 
-Records are governed by `engineering.yaml` (software-engineering document system). Allocate with
-`engineering document new <role> --title "…" --project-root .`; validate before committing.
+Records are governed by `engineering.yaml` (the documentation skill). Allocate with
+`documentation new <role> --title "…" --project-root .`; validate before committing.
 
 | Record | Role |
 | --- | --- |
@@ -356,7 +356,7 @@ def _owner() -> str:
 
 def _allocate(eng: str, docs: Path, role: str, title: str) -> Path:
     proc = subprocess.run(
-        [eng, "document", "new", role, "--title", title, "--project-root", str(docs)],
+        [eng, "new", role, "--title", title, "--project-root", str(docs)],
         capture_output=True,
         text=True,
         timeout=120,
@@ -364,7 +364,7 @@ def _allocate(eng: str, docs: Path, role: str, title: str) -> Path:
     m = re.search(r"^Created (\S+)", proc.stdout, re.M)
     if proc.returncode != 0 or not m:
         raise RuntimeError(
-            f"engineering document new {role} failed: {(proc.stdout + proc.stderr).strip()[:300]}"
+            f"documentation new {role} failed: {(proc.stdout + proc.stderr).strip()[:300]}"
         )
     return docs / m.group(1)
 
@@ -425,7 +425,7 @@ def allocate_records(
 
 def _validate_docs(eng: str, docs: Path) -> list[str]:
     proc = subprocess.run(
-        [eng, "document", "validate", "--project-root", str(docs)],
+        [eng, "validate", "--project-root", str(docs)],
         capture_output=True,
         text=True,
         timeout=120,
@@ -488,7 +488,7 @@ def _configure_new(p):
     effects=Effects(
         writes=True,
         description="Writes a new talk directory (staged, then renamed into "
-        "place); never overwrites. Runs `engineering document new` to allocate records.",
+        "place); never overwrites. Runs `documentation new` to allocate records.",
     ),
 )
 def talk_new(ns, res: Result) -> Result:
@@ -568,7 +568,7 @@ def talk_new(ns, res: Result) -> Result:
 
     files = scaffold_files(slug, ns, repo, modules)
     talk_yaml = formats.loads_yaml(files["audience/talk.yaml"])
-    eng = engineering_cli()
+    eng = documentation_cli()
     has_records = exists and any(
         (target / "docs" / "handoffs").glob("[0-9][0-9][0-9][0-9]-*.md")
     )
@@ -599,10 +599,10 @@ def talk_new(ns, res: Result) -> Result:
     if eng is None:
         res.warn(
             "capability_unavailable",
-            "software-engineering `engineering` not found: docs/ is scaffolded "
+            "`documentation` not found: docs/ is scaffolded "
             "but no outline or handoff is allocated.",
-            next="install the software-engineering skill, then "
-            "run `engineering document new specification --title Outline --project-root <talk>/docs`",
+            next="install the documentation skill, then "
+            "run `documentation new specification --title Outline --project-root <talk>/docs`",
         )
     if ns.dry_run:
         res.text.append(
@@ -644,8 +644,8 @@ def talk_new(ns, res: Result) -> Result:
         if findings:
             res.warn(
                 "docs_findings",
-                f"engineering document validate: {findings[0]}",
-                next=f"engineering document validate --project-root {target / 'docs'}",
+                f"documentation validate: {findings[0]}",
+                next=f"documentation validate --project-root {target / 'docs'}",
             )
     res.text.append(
         f"created {slug}/ ({len(to_write)} files"

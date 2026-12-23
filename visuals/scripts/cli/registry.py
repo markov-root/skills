@@ -102,12 +102,12 @@ DOCTOR_SPEC = CommandSpec(
     summary="Report readiness of the authored-render environment, item by item.",
     help_text=(
         "Check, with a per-item verdict: Chrome/Chromium presence and version, the\n"
-        "resolved python3 and uv, availability of the image-generation delegate,\n"
+        "resolved python3 and uv, availability of raster tools,\n"
         "and the resolved project config when the working directory is inside an\n"
         "adopted project (a visuals.toml found by walking up).\n"
         "\n"
         "Exits 0 when the authored-render engine can run, 3 when a required\n"
-        "component is absent — never 0 on an unusable environment. The delegate\n"
+        "component is absent — never 0 on an unusable environment. Raster tools\n"
         "is capability-detected, not required: its absence is reported as\n"
         "unavailable, per ADR 0006.\n"
         "\n"
@@ -119,56 +119,11 @@ DOCTOR_SPEC = CommandSpec(
 
 IMAGE_SPEC = CommandSpec(
     name="image",
-    usage="image <slug> --prompt TEXT [--ref PATH]... [--profile NAME] [--label LABEL] [--into vX.Y.Z] [--execute]",
-    summary="Generate an image into the shared artifact store, delegating to the image-generation skill; dry-run by default, --execute is the paid call.",
+    usage="image <command> [options]",
+    summary="Generate, edit, compare and process raster images; provider calls preview by default.",
     help_text=(
-        "Put a GENERATED image into the same artifact contract as an authored\n"
-        "render: an immutable version directory, a receipt, a preview, and an\n"
-        "atomically repointed `latest`. This command never generates anything\n"
-        "itself and carries no provider knowledge (ADR 0006): it delegates to the\n"
-        "installed image-generation skill, which is the authority on providers.\n"
-        "\n"
-        "DETECTION AND HONEST DEGRADATION, never a hard dependency: the\n"
-        "delegate is capability-detected (install roots, then a PATH command);\n"
-        "when it is absent the command exits 3 naming every location checked and\n"
-        "how to install it — never an error, never a silent no-op, never a\n"
-        "traceback.\n"
-        "\n"
-        "DEFAULT IS A DRY-RUN. Paid calls are behind explicit opt-in: without\n"
-        "--execute the command runs the delegate's own dry-run — the exact\n"
-        "command and compiled prompt, nothing billed, nothing written — and\n"
-        "reports where the output would land. --execute performs the real\n"
-        "(paid) generation. No test in this factory spends quota.\n"
-        "\n"
-        "  <slug>          the visual's directory name under visuals/ (created\n"
-        "                  on first generation; a generated visual has no source\n"
-        "                  master — the prompt is the lineage)\n"
-        "  --prompt TEXT   what to generate (required)\n"
-        "  --ref PATH      reference image, passed through (repeatable)\n"
-        "  --profile NAME  delegate profile, passed through (the delegate owns\n"
-        "                  the vocabulary; default auto)\n"
-        "  --label LABEL   label, passed through to the delegate's lineage\n"
-        "  --into vX.Y.Z   explicit version target (refused if it exists);\n"
-        "                  otherwise the next version is DERIVED from the store\n"
-        "  --execute       opt in to the paid generation\n"
-        "\n"
-        'The receipt records engine: "generative", the prompt lineage (raw and\n'
-        "the delegate's compiled prompt), the provider and settings the delegate\n"
-        "reports, per-frame content hashes, and the delegate's own manifest\n"
-        "(copied verbatim as delegate-manifest.json). It carries NONE of the\n"
-        "authored engine's measurement vocabulary — no readiness, no\n"
-        "determinism, no scene graph — because a generative output is stochastic\n"
-        "and verifiable only by looking (ADR 0003, Limits). A consumer can tell\n"
-        "generated from authored output from the receipt alone: receipts without\n"
-        "an engine field are authored.\n"
-        "\n"
-        "THIS SURFACE IS FIXED from its first release (ADR 0006): name,\n"
-        "arguments, and output contract do not change — a later absorption of\n"
-        "the delegate changes the implementation only.\n"
-        "\n"
-        "Exit codes: 0 ok (dry-run or generated), 1 blocking failure (the\n"
-        "delegate ran and failed, or produced no output — cause named), 2 usage,\n"
-        "3 unavailable (delegate absent, or not an adopted project).\n"
+        "Run visuals image --help to list raster workflows, or visuals image <command> --help "
+        "for options. Use --execute for provider calls; store writes versioned project artifacts."
     ),
     backend="uv",
     handler="image_cmd",
@@ -361,7 +316,7 @@ NEW_SPEC = CommandSpec(
         "3 unavailable (no adopted project, unresolvable theme).\n"
     ),
     backend="stdlib",
-    handler="new_cmd",
+    handler="scaffold_cmd",
 )
 
 RENDER_SPEC = CommandSpec(

@@ -1,3 +1,16 @@
+---
+schema_version: 2
+id: "prompt-engineering-agentic-tools"
+uid: "knowledge-prompt-engineering-agentic-tools"
+title: "Agentic tool-use and multi-agent prompting"
+role: "knowledge"
+status: "current"
+summary: "Choose tool and multi-agent instruction patterns with explicit ownership and verification boundaries."
+created: "2026-08-02"
+updated: "2026-08-02"
+owner: "prompt-engineering"
+---
+
 # Agentic tool-use and multi-agent prompting
 
 **Route:** `agentic_tools`. Use for tool descriptions, delegation prompts,

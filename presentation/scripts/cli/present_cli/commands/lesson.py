@@ -19,7 +19,7 @@ import yaml
 from ..console import Effects, Result, leaf
 from ..context import (
     Repo,
-    engineering_cli,
+    documentation_cli,
     require_repo,
     require_talk,
     skill_feedback_cli,
@@ -345,7 +345,7 @@ def _fill_lesson(path: Path, ns, target: str, evidence: list[str], owner: str) -
     effects=Effects(
         writes=True,
         description="Writes <talk>/docs/lessons/NNNN-*.md and its index; declares "
-        "the lesson role in docs/engineering.yaml on first use. Runs `engineering document new` "
+        "the lesson role in docs/engineering.yaml on first use. Runs `documentation new` "
         "and `validate`; rolls every write back if either fails.",
     ),
 )
@@ -381,14 +381,14 @@ def lesson_new(ns, res: Result) -> Result:
     evidence = _evidence(res, repo, talk, ns.evidence)
     if evidence is None:
         return res
-    eng = engineering_cli()
+    eng = documentation_cli()
     if eng is None:
         return res.error(
             "capability_unavailable",
-            "software-engineering `engineering` not found; a lesson "
-            "is an SE record and is allocated only through it. Nothing was written.",
+            "`documentation` not found; a lesson "
+            "is a typed record and is allocated only through it. Nothing was written.",
             repairable=True,
-            next="install the software-engineering skill, then rerun",
+            next="install the documentation skill, then rerun",
         )
     docs = talk / "docs"
     eng_yaml = docs / "engineering.yaml"
@@ -457,9 +457,9 @@ def lesson_new(ns, res: Result) -> Result:
         rollback()
         return res.error(
             "records_invalid",
-            f"engineering document validate: {findings[0]}. Nothing was written.",
+            f"documentation validate: {findings[0]}. Nothing was written.",
             repairable=True,
-            next=f"engineering document validate --project-root {repo.rel(docs)}",
+            next=f"documentation validate --project-root {repo.rel(docs)}",
         )
     rel = repo.rel(lesson)
     res.data = {
@@ -661,7 +661,7 @@ def lesson_route(ns, res: Result) -> Result:
         if not ns.consumer_task:
             title = f"Lesson {fm.get('id')}: {fm.get('title')} ({target})"
             task_cmd = (
-                f"engineering document new task --title {_q(title)} --project-root docs"
+                f"documentation new task --title {_q(title)} --project-root docs"
             )
             res.data.update(
                 {

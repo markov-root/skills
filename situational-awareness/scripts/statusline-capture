@@ -7,7 +7,7 @@
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 input=$(cat)
 printf '%s' "$input" | PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}" \
-  python3 -m situational_awareness.quota.capture >/dev/null 2>&1 || true
+  python3 -B -m situational_awareness.quota.capture >/dev/null 2>&1 || true
 render="${SITUATIONAL_AWARENESS_STATUSLINE_RENDER:-$HOME/.claude/statusline-command.sh}"
 if [ -f "$render" ]; then
   printf '%s' "$input" | sh "$render"

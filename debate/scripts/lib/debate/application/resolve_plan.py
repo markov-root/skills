@@ -91,9 +91,7 @@ def _compatibility(voice: dict[str, Any], capabilities: dict[str, Any]) -> dict[
         "adapter_version": _known("legacy-adapter/1"),
         "protocol_version": _known("debate-engine-plan/1"),
         "harness_version": _unknown("legacy adapters do not disclose a harness version"),
-        "entitlement_class": _known(
-            "metered" if backend == "openrouter" else "subscription"
-        ),
+        "entitlement_class": _known("metered" if backend == "openrouter" else "subscription"),
         "selected_model": _known(model) if model else _unknown("adapter default model"),
         "selected_provider": (
             _unknown("OpenRouter selects the serving provider at call time")
@@ -112,9 +110,9 @@ def _compatibility(voice: dict[str, Any], capabilities: dict[str, Any]) -> dict[
 
 def _role_bindings(cast: dict[str, Any], settings: Any, materials_mode: str) -> list[dict]:
     roles: list[tuple[str, dict[str, Any]]] = [
-        *(('proposers', voice) for voice in cast["debaters"]),
-        *((('adversaries', cast["redteam"]),) if cast.get("redteam") else ()),
-        ('aggregators', cast["arbitrator"]),
+        *(("proposers", voice) for voice in cast["debaters"]),
+        *((("adversaries", cast["redteam"]),) if cast.get("redteam") else ()),
+        ("aggregators", cast["arbitrator"]),
     ]
     bindings = []
     for pool, authored in roles:
@@ -137,9 +135,7 @@ def _parent_capabilities(bindings: list[dict]) -> dict[str, Any]:
     token_limits = [role["effective_capabilities"]["max_tokens"] for role in bindings]
     return {
         **{
-            key: sorted(
-                {item for role in bindings for item in role["effective_capabilities"][key]}
-            )
+            key: sorted({item for role in bindings for item in role["effective_capabilities"][key]})
             for key in dimensions
         },
         "max_cost_usd": None,
@@ -225,17 +221,13 @@ def resolve_execution_plan(
     task = _build_task(protocol, dict(spec), prompts_dir=prompts_dir)
     if referee_registry := getattr(task, "available_referees", None):
         validate_referee_names(engine_plan, referee_registry())
-    aggregator_id = select_aggregator(
-        spec.get("aggregator") or task.default_aggregator, task
-    ).id
+    aggregator_id = select_aggregator(spec.get("aggregator") or task.default_aggregator, task).id
 
     execution_cast = {
         **cast,
         "redteam": cast.get("redteam") if engine_plan.has_adversary else None,
     }
-    bindings = _role_bindings(
-        execution_cast, settings, str(spec.get("materials_mode", "context"))
-    )
+    bindings = _role_bindings(execution_cast, settings, str(spec.get("materials_mode", "context")))
     stages = list(dict.fromkeys(phase.stage for phase in engine_plan.phases))
     prompts = [resolved_artifact(stage, task.system_prompt(stage)) for stage in stages]
     schemas = [resolved_artifact(stage, task.output_schema(stage)) for stage in stages]
@@ -262,14 +254,8 @@ def resolve_execution_plan(
     source_hashes = [
         {"source": "resolved-task", "sha256": _digest(task_payload)},
         {"source": "resolved-cast", "sha256": _digest([r["voice"] for r in bindings])},
-        *(
-            {"source": f"prompt:{item['name']}", "sha256": item["sha256"]}
-            for item in prompts
-        ),
-        *(
-            {"source": f"schema:{item['name']}", "sha256": item["sha256"]}
-            for item in schemas
-        ),
+        *({"source": f"prompt:{item['name']}", "sha256": item["sha256"]} for item in prompts),
+        *({"source": f"schema:{item['name']}", "sha256": item["sha256"]} for item in schemas),
     ]
     runtime_plan = resolve_run_plan(
         run_id=run_id,

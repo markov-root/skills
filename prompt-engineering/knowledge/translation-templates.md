@@ -1,3 +1,16 @@
+---
+schema_version: 2
+id: "prompt-engineering-translation-templates"
+uid: "knowledge-prompt-engineering-translation-templates"
+title: "Translation and localization prompt templates"
+role: "knowledge"
+status: "current"
+summary: "Adapt translation and localization templates for terminology and invariant checks."
+created: "2026-08-02"
+updated: "2026-08-02"
+owner: "prompt-engineering"
+---
+
 # Translation and localization prompt templates
 
 ## Faithful segmented translation

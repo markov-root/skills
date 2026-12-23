@@ -16,7 +16,7 @@ Scripts and decks share one contract. Visuals follow the same shape through the 
 
 ## Edit, then bump
 
-Change `src/`, then `present <kind> bump --level … --note "…"` (scripts) or `present deck build`
+Change `src/`, then `present script bump --level … --note "…"` (scripts) or `present deck build` <!-- illustrative -->
 (decks). Never edit a version folder, never repoint `latest` by hand, never copy a version to
 make a variant. `[enforced: present validate — receipts re-hashed]`
 
@@ -37,7 +37,7 @@ Every version holds `receipt.json`, with repository-relative paths only:
 - the tool versions;
 - the git commit and whether the sources were dirty.
 
-`present <kind> show --verify` recomputes the hashes.
+`present script show --verify` or `present deck show --verify` recomputes the hashes. <!-- illustrative -->
 
 If a bump is interrupted, the next bump refuses: either `version_incomplete` (the folder still
 holds `.incomplete`) or `latest_behind`. **Inspect the version folder before removing or
@@ -55,7 +55,7 @@ pattern. The manifest states intent; the receipt states fact.
 
 ## Approval
 
-Approval is a separate act from creating a version: `present <kind> approve`.
+Approval is a separate act from creating a version: `present script approve` or `present deck approve`. <!-- illustrative -->
 
 - It needs a version built from **committed** sources (`dirty_build` otherwise). The workflow is
   commit `src/`, bump, approve, commit.
@@ -67,7 +67,7 @@ Approval is a separate act from creating a version: `present <kind> approve`.
 
 ## Delivery
 
-`present delivery record <talk>` writes what `latest` was at delivery: each module's script and
+`present delivery record <talk>` writes what `latest` was at delivery: each module's script and <!-- illustrative -->
 deck version, their approval state, and their receipt digests. The record is written once and never
 edited, because `latest` keeps moving after the talk.
 

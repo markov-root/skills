@@ -1,3 +1,16 @@
+---
+schema_version: 2
+id: "prompt-engineering-llm-as-judge"
+uid: "knowledge-prompt-engineering-llm-as-judge"
+title: "LLM-as-judge and rubric engineering"
+role: "knowledge"
+status: "current"
+summary: "Design and calibrate judge rubrics, detect bias, and measure agreement with human assessments."
+created: "2026-08-02"
+updated: "2026-08-02"
+owner: "prompt-engineering"
+---
+
 # LLM-as-judge and rubric engineering
 
 Use this module to author a judge prompt or rubric. It does not choose an evaluation service, execute

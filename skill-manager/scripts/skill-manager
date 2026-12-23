@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # skill-feedback-managed-wrapper: v1
-# metadata: {"feature":"cli","schema":1,"skill":"skill-manager","success_exit_codes":[],"target":"manager/_entry.py"}
+# metadata: {"feature":"cli","schema":1,"skill":"skill-manager","subcommands":["adopt","cli","commands","diff","doctor","finish","list","onboard","outdated","remove","sync"],"success_exit_codes":[],"target":"manager/_entry.py"}
 """Generated adapter. Reconcile with `skill-feedback wrapper --apply`."""
 from __future__ import annotations
 
@@ -10,7 +10,21 @@ import sys
 from pathlib import Path
 
 _SKILL = 'skill-manager'
-_FEATURE = 'cli'
+_FALLBACK_FEATURE = 'cli'
+_SUBCOMMANDS = frozenset(['adopt', 'cli', 'commands', 'diff', 'doctor', 'finish', 'list', 'onboard', 'outdated', 'remove', 'sync'])
+
+
+def _feature(args: list[str]) -> str:
+    """The first non-flag argument when it is an allowlisted subcommand."""
+    for arg in args:
+        if arg == "--":
+            break
+        if arg.startswith("-"):
+            continue
+        return arg if arg in _SUBCOMMANDS else _FALLBACK_FEATURE
+    return _FALLBACK_FEATURE
+
+
 _SUCCESS_EXIT_CODES = ()
 _TARGET = (Path(__file__).resolve().parent / 'manager/_entry.py').resolve()
 _COMMAND = [str(_TARGET), *sys.argv[1:]]
@@ -29,7 +43,7 @@ os.execv(
         "run",
         _SKILL,
         "--feature",
-        _FEATURE,
+        _feature(sys.argv[1:]),
         *_RUN_OPTIONS,
         "--",
         *_COMMAND,

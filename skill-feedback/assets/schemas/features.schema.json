@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://home.lab/schemas/skill-feedback/features-v1.json",
+  "$id": "https://github.com/markov-root/skills/schemas/skill-feedback/features-v1.json",
   "title": "Capability feature declaration v1",
   "description": "One file per capability, versioned with it: a skill ships it as public/assets/features.json; a CLI or MCP server outside the skill tree registers one under $SKILL_FEEDBACK_HOME/capabilities/. Declared features are unioned with any derived from the capability's own explain contract, so derived lists are never hand-kept.",
   "type": "object",

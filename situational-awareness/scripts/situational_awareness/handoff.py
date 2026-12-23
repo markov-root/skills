@@ -42,7 +42,7 @@ def _git(cwd: Path, *args: str) -> str:
         return ""
     try:
         out = subprocess.run(
-            [git, "-C", str(cwd), *args], capture_output=True, text=True, timeout=5
+            [git, "-C", str(cwd), *args], capture_output=True, text=True, timeout=5, check=False
         )
         return out.stdout.strip() if out.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):

@@ -1,9 +1,22 @@
+---
+schema_version: 2
+id: "prompt-engineering-vision-understanding"
+uid: "knowledge-prompt-engineering-vision-understanding"
+title: "Vision understanding, OCR, and document QA"
+role: "knowledge"
+status: "current"
+summary: "Design prompts for visual inputs that preserve evidence, layout, and uncertainty."
+created: "2026-08-02"
+updated: "2026-08-02"
+owner: "prompt-engineering"
+---
+
 # Vision understanding, OCR, and document QA
 
 **Route:** `vision_understanding`. Use for analyzing images/screenshots,
 transcribing visible text, extracting visual tables/forms, locating regions, and
 answering questions from rendered documents. Image generation/editing belongs
-to `image-generation`; file upload/API mechanics belong to provider docs.
+to `visuals image`; file upload/API mechanics belong to provider docs.
 
 ## Build a visual evidence pipeline
 

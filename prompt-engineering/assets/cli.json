@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "commands": {
+    "agents-link": {"runner": "exec", "path": "scripts/agents-link"},
+    "prompt-lint": {"runner": "exec", "path": "scripts/prompt-lint"}
+  },
+  "compat": [
+    {
+      "surface": "scripts/prompt-lint.py",
+      "replaced_by": "scripts/prompt-lint",
+      "remove_when": "No known callers still use the legacy path and a release announces retirement.",
+      "owner": "prompt-engineering maintainers"
+    }
+  ]
+}

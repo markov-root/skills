@@ -2,6 +2,16 @@
 
 This changelog records changes to the installable `situational-awareness` Agent Skill artifact.
 
+## 0.6.1 — 2026-12-18
+
+- `statusline-capture` is declared as a hook in `cli.json` `entry_points` and covered by a smoke case (cli-engineering 0.3.0).
+
+## 0.6.0 — 2026-12-18
+
+- Launchers run `python3 -B`, so using an installed copy no longer writes `__pycache__` into it (task 0022).
+- The four commands are wrapped by skill-feedback adapters with declared control states; `assets/cli.json`, a 17-case isolated smoke manifest (scratch homes and synthetic transcripts) and lanes (tasks 0033, 0034).
+- SKILL.md is a router; the budget workflow lives in `knowledge/budget-workflow.md`; `statusline-capture` is documented as an artifact-only hook, not a PATH command.
+
 ## 0.5.0 — 2026-12-04
 
 - New `scripts/statusline-capture`, the Claude Code `statusLine` command, replacing the

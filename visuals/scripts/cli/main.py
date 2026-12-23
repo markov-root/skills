@@ -15,42 +15,16 @@ from __future__ import annotations
 import argparse
 import importlib
 import os
-import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import registry  # noqa: E402  (single command catalog)
+from release_version import read_version  # noqa: E402
 
 REEXEC_GUARD = "VISUALS_UV_REEXEC"
 CLI_DIR = Path(__file__).resolve().parent
-SKILL_MD = CLI_DIR.parent.parent / "SKILL.md"
-
-
-def read_version() -> str:
-    """Read the version from SKILL.md metadata.version — the one place it lives."""
-    try:
-        text = SKILL_MD.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise SystemExit(f"error: cannot read {SKILL_MD}: {exc}") from None
-    fm = re.match(r"^---\n(.*?)\n---", text, re.S)
-    if fm:
-        lines = fm.group(1).splitlines()
-        in_metadata = False
-        for line in lines:
-            if re.match(r"^metadata:\s*$", line):
-                in_metadata = True
-                continue
-            if in_metadata:
-                if re.match(r"^\S", line):  # left the metadata block
-                    break
-                vm = re.match(r'^\s+version:\s*["\']?([0-9]+\.[0-9]+\.[0-9]+)', line)
-                if vm:
-                    return vm.group(1)
-    raise SystemExit(f"error: no metadata.version found in {SKILL_MD}")
-
-
 def build_parser() -> argparse.ArgumentParser:
     """Build the parser from COMMAND_SPECS — the registry is the only catalog."""
     version = read_version()
@@ -142,6 +116,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"commands: {', '.join(registry.COMMANDS)}", file=sys.stderr)
         return 2
     rest = argv[1:]
+
+    if head == "image" and (not rest or any(arg in {"-h", "--help", "--version"} for arg in rest)):
+        return importlib.import_module(spec.handler).main(rest)  # discovery has no deps
 
     # `visuals <cmd> --help` is answered from the registry, so the registry stays
     # the single source of help text even though handlers own their own flags.

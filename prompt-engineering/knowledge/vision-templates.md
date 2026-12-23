@@ -1,3 +1,16 @@
+---
+schema_version: 2
+id: "prompt-engineering-vision-templates"
+uid: "knowledge-prompt-engineering-vision-templates"
+title: "Vision/OCR prompt templates"
+role: "knowledge"
+status: "current"
+summary: "Use grounded OCR and document-QA templates with explicit uncertainty."
+created: "2026-08-02"
+updated: "2026-08-02"
+owner: "prompt-engineering"
+---
+
 # Vision/OCR prompt templates
 
 These are provider-neutral contracts. Adapt transport, image ordering,

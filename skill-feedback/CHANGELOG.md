@@ -1,5 +1,94 @@
 # Changelog
 
+## 0.25.0 — 2026-12-19
+
+- Writers resolve feedback paths from the current worktree, never the main checkout (task 0099).
+- Qualified cross-project and portfolio task references report their own state; done foreign tasks appear in closable without a false receipt (0098).
+- Closure follows digest-verified free-text and archived fork tasks (0095); release-doc receipts can resolve doc-only notes (0096).
+- `wrapper --scope feature` records feature-scoped adapters without claiming the skill is instrumented; review explains sidecar/ledger integrity conflicts.
+
+## 0.24.0 — 2026-12-17
+
+- SKILL.md is now a router; detailed recipes moved into knowledge/ (instrumentation, read side, review and closure, privacy) without duplication (task 0094 AC-5).
+- The smoke manifest covers the write path in isolated scratch homes (note, run, doctor, review); smoke.sh is a thin entry point over it (task 0094 AC-2).
+
+## 0.23.1 — 2026-12-15
+
+- Examples that are discovery-only, state-dependent or that write real config are marked illustrative; dev gains a smoke manifest (53 cases), lanes with injected-failure meta-tests, and the omnibus test module split by contract (task: 0094).
+
+## 0.23.0 — 2026-12-15
+
+- `--outbox` on recording commands and `where` (or `SKILL_FEEDBACK_NOTE_TARGET=outbox`) never writes into a repository: notes go to the outbox for a later `deliver`; `where --json` reports `target_reason`; the default is unchanged (task: 0027).
+- `doctor` reads a persisted, prefix-verified ledger projection: 2.58 s to 1.18 s warm on a 64.6k-event ledger, output byte-identical; deleted on every ledger rewrite; `SKILL_FEEDBACK_CACHE=0` turns it off (task: 0073).
+
+## 0.22.0 — 2026-12-15
+
+- Internal: `cmd_usage.py` splits into `usage_run`, `usage_onboard` and `usage_reports`, and the `run` shim imports `usage_run` directly (module import 65.6 ms to 58.0 ms) (task: 0089).
+- Internal: `read_model.py` becomes a facade over `read_body`, `read_delivery`, `read_entries`, `read_tasks` and `read_inspect`, with tighter trust-boundary tests; no read module imports a storage write helper (task: 0090).
+- Internal: `cmd_admin.py` splits into `admin_doctor` and `admin_lifecycle`; the session-migration write helper left the read layer. CLI, envelopes and doctor output byte-identical (task: 0091).
+
+## 0.21.0 — 2026-12-15
+
+- `SKILL.md` is a router: review, triage, delivery, cluster, batch and release workflows moved to `knowledge/review-and-closure.md`; instrumentation and read-side detail moved to their knowledge files (task: 0086).
+- The standalone `scripts/skill_feedback_stats.py` debug helper is removed; `read_stats.py` is the one stats engine (task: 0086).
+- Internal: each command family registers its own parser specs (`cli_options.py` holds the shared options); `cmd_notes.py` splits into record, evidence, review and delivery modules. CLI inventory byte-identical (tasks: 0087, 0088).
+
+## 0.20.0 — 2026-12-15
+
+- `list --body ID` is the canonical flag and `--text ID` its alias; `explain --json` gives every flag an `aliases` list (task: 0093).
+- One `--fields` contract, published once under `explain --json` `conventions`; `--fields` without `--json` is now a usage error (exit 2) on `review` and `stats`, and `stats --fields` always keeps `version` (task: 0093).
+- `doctor` reports a hand-edited closure status once (`sidecar_status_unbacked`) instead of also raising `status_integrity_conflict` for the same note and field (task: 0093).
+- Plugin, MCP and CLI capabilities report `home_state: no_canonical_home` in `where`, `onboard` (now exit 0 instead of 3) and `doctor` `note_storage.no_canonical_home` (task: 0093).
+- `coverage` takes declared commands from `assets/cli.json` `commands`; other executables are listed as `undeclared_executables` and not counted; same-name executables no longer overwrite each other; human output names the commands bypassing Feedback (task: 0015).
+- Install smoke checks only the fixture's invocation pair; skill-feedback's own self-counted calls (task 0082) made it see three pairs and fail the install verify.
+
+## 0.19.0 — 2026-12-14
+
+- Faster hot path: the launcher caches bytecode under `${XDG_CACHE_HOME:-~/.cache}/skill-feedback/pycache` instead of recompiling every call, and model records load lazily; `run` overhead 146 ms → 81 ms (task: 0073).
+- `doctor` caches line validation, secret screening, clean note texts and derived features, keyed by content digests and code hashes; output is byte-identical with caches on, off or cold; `doctor --json` 4.48 s → 2.28 s on a 63k-event store; `SKILL_FEEDBACK_CACHE=0` turns caches off (task: 0073).
+
+## 0.18.0 — 2026-12-14
+
+- The event schema matches the CLI's own validator: all 13 event types, model enums, open objects except the three exact sets; every CLI-written event validates (the old schema rejected 3,050 real ledger events) (task: 0074).
+- One capability and feature pattern (`model.py`) and one feedback-home resolver (`storage.resolve_feedback_home`); empty `SKILL_FEEDBACK_HOME` or `XDG_STATE_HOME` now count as unset (task: 0074).
+- Readers accept a privacy-review acknowledgement with extra payload keys; writers still emit the exact set (task: 0074).
+- Schema `$id`s move off `home.lab` to `https://github.com/markov-root/skills/schemas/skill-feedback/` (task: 0078).
+- `wrapper --target` help names the base directory, and the not-a-file error shows the given and resolved paths (task: 0080).
+
+## 0.17.0 — 2026-12-14
+
+- Isolated workers: `SKILL_FEEDBACK_WORKER=1` with a scratch `SKILL_FEEDBACK_HOME` keeps every note pending in the scratch outbox; `deliver --from-store PATH [--apply]` verifies each scratch note against its scratch ledger, imports notes and events once (dedup by entry hash and event id, conflicts block the skill), records content-free provenance, then delivers normally (task: 0076).
+- `where` resolves outbox-only skills; `list --json` reports `open` with the same definition as `review --open`; `gate` with no flags uses the newest release; `cluster --group N` selects one listed group; `record`/`triage --upstream` store a privacy-screened `links.upstream` (task: 0092).
+
+## 0.16.0 — 2026-12-14
+
+- Batch triage reports exactly what happened: per-item `written` / `ok (dry-run, not written)` / `unchanged`, a summary line, a read-back check that exits 1 if anything was not stored as reported, and errors that name `receipt_id` (task: 0079).
+- Re-applying an identical disposition is a no-op; rejected items are listed one per line (task: 0079).
+- `planned` notes may be re-linked to another task or moved to `observed` / `declined` with a rationale; `resolved` still always needs a receipt (task: 0077).
+- `review --open` and `cluster` count `open` and `planned` separately; `cluster --ids a,b,c` drafts one group from chosen notes; output into a closed pipe exits 141 without a traceback (task: 0077).
+
+## 0.15.0 — 2026-12-14
+
+- `run` records the target's `exit_code` on every finish (signals as negative numbers); the event schema gains optional `exit_code` and `control_state` (task: 0081).
+- `run --control-exit-code N` and `wrapper --control-exit-code N` declare control states (for example timed out or parked): recorded as success with `control_state: true`, never as failure (task: 0081).
+- `stats` adds an `exit_codes` block per group (recorded, not recorded, control exits, failures excluding control, counts by code) (task: 0081).
+
+## 0.14.0 — 2026-12-14
+
+- `wrapper --feature-from-subcommand [--subcommand NAME…]` generates adapters that record the invoked subcommand as the feature when it is on an allowlist captured at generation time (explicit names, `assets/features.json`, or the target's `explain --json`); any other argument never reaches the ledger (task: 0082).
+- The CLI counts its own uses (one started and finished pair per call, appended directly, never through `run`), so `features skill-feedback` shows real use; `run` and `hook` are marked not self-counted; `SKILL_FEEDBACK_SELF_COUNT=0` turns only self-counting off (task: 0082).
+
+## 0.13.0 — 2026-12-14
+
+- `stats` (all `--by` views) and `digest` report ratings per `--source` (`ratings.by_source`) and withhold the blended median when sources differ (task: 0085).
+- Agent and automated praise recorded before 2026-11-21 (ADR 0023) is left out of default aggregates, counted under `excluded.legacy_praise`, and restored with `--include-legacy-praise`; praise from the user is always kept (task: 0085).
+- The Stop-hook prompt says to record the owner's own judgement with `rate --source explicit_user` (task: 0085).
+
+## 0.12.0 — 2026-12-14
+
+- `review --closable [SKILL]` lists notes whose linked task is done but which are still open, planned or fix_candidate, each with the exact `verify` → `triage` closing steps (or marked placeholders and a reason when no test or release can be named); the session-start hook adds one "N notes closable" line when N > 0 (task: 0083).
+- Task links resolve `task-NNNN-*.md` names and finished tasks kept in a `done/` subfolder, so their notes no longer read `not_found` (task: 0077).
+
 ## 0.11.2 — 2026-11-22
 
 - `rate --features` accepts every manifest feature name (dots and underscores, such as `talk.list`), so the Stop hook's suggested command runs as printed.

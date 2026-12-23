@@ -15,18 +15,21 @@ declared CLI is wrapped and at least one carries the self-instrumented marker).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
-import re
 import shutil
 import subprocess
 from pathlib import Path
 
+from . import derived_cache
 from .inventory import (
     installed_skill_dir,
     registry_skill_dir,
 )
 from .model import (
+    CAPABILITY_PATTERN,
+    FEATURE_NAME_PATTERN,
     SELF_INSTRUMENTED_MARKER,
     SKILL_NAME_PATTERN,
     WRAPPER_MARKER,
@@ -36,14 +39,18 @@ from .model import (
 from .storage import FEEDBACK_HOME
 
 FEATURES_SCHEMA = "skill-feedback-features/v1"
-FEATURE_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
-CAPABILITY_ID_PATTERN = re.compile(
-    r"^(?:(?:mcp|cli|tool|plugin):)?[a-z0-9][a-z0-9.-]{0,63}$"
-)
 DEFAULT_DERIVE_TIMEOUT_S = 15.0
 _TOP_KEYS = {"schema", "capability", "version", "features", "derive"}
 _FEATURE_KEYS = {"name", "summary", "retired"}
 _DERIVE_KEYS = {"script", "command", "args", "select", "timeout_s"}
+
+# Task 0082: skill-feedback counts its own commands from its entry point, except these.
+# Each `run` or `hook` call already writes events for the capability it serves (a hook
+# fires on every harness tool call), so a second, self-count event per call would
+# double the ledger for no decision. ``features skill-feedback`` marks them uncounted
+# and keeps them out of ``never_used`` so zero is not read as disuse.
+SELF_CAPABILITY = "skill-feedback"
+SELF_UNCOUNTED_COMMANDS = frozenset({"run", "hook"})
 
 LEVEL_NAMES = {
     0: "none",
@@ -97,7 +104,7 @@ def validate_declaration(payload: object, capability: str) -> list[str]:
     if payload.get("schema") != FEATURES_SCHEMA:
         problems.append(f"schema must be {FEATURES_SCHEMA!r}")
     declared_id = payload.get("capability")
-    if not isinstance(declared_id, str) or not CAPABILITY_ID_PATTERN.fullmatch(
+    if not isinstance(declared_id, str) or not CAPABILITY_PATTERN.fullmatch(
         declared_id
     ):
         problems.append("capability must be a capability id")
@@ -245,6 +252,11 @@ def derive_features(
         )
     argv = [argv0, *derive.get("args", [])]
     ran = {"argv": argv, "select": derive["select"]}
+    cache_key = _derive_cache_key(declaration, artifact, argv)
+    if cache_key is not None:
+        cached = _cached_derivation(cache_key)
+        if cached is not None:
+            return cached
     env = dict(os.environ)
     env["SKILL_FEEDBACK_DISABLE"] = "1"
     try:
@@ -311,7 +323,150 @@ def derive_features(
                 f"{len(candidates) - len(names)} derived entr(y/ies) are not feature names",
             )
         )
-    return list(dict.fromkeys(names)), ran, diagnostics
+    result = (list(dict.fromkeys(names)), ran, diagnostics)
+    if cache_key is not None:
+        _store_derivation(cache_key, result)
+    return result
+
+
+# ---- derived-feature cache (task 0073) ----------------------------------------
+#
+# A derivation runs the capability's own explain command (a subprocess, ~0.4 s for a
+# skill with backends), and doctor, features and wrapper used to run it on every call.
+# Its result is a function of the artifact, so it is cached under the store, keyed by
+# the artifact path, the declaration (including its ``version``), the argv and a
+# fingerprint of every file in the artifact (path, size, mtime). Any edit, release or
+# reinstall of the artifact changes the key, and the next call derives afresh. Only a
+# target inside the artifact is cached (a PATH command's inputs are not fingerprinted),
+# and a failed derivation (not found, timeout, no JSON) is never cached.
+
+DERIVED_CACHE_FILE = "derived-features.json"
+_DERIVED_CACHE_VERSION = 1
+
+
+def _derive_cache_key(
+    declaration: dict, artifact: Path | None, argv: list[str]
+) -> str | None:
+    if artifact is None or not derived_cache.enabled():
+        return None
+    try:
+        root = artifact.resolve()
+        if not Path(argv[0]).resolve().is_relative_to(root):
+            return None
+    except OSError:
+        return None
+    tree = derived_cache.tree_fingerprint(root)
+    if tree is None:
+        return None
+    material = {
+        "cache_version": _DERIVED_CACHE_VERSION,
+        "artifact": str(root),
+        "version": declaration.get("version"),
+        "declaration": declaration,
+        "argv": argv,
+        "tree": tree,
+    }
+    return hashlib.sha256(
+        json.dumps(material, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def _cached_derivation(key: str) -> tuple[list[str], dict, list[dict]] | None:
+    entry = derived_cache.read_json(FEEDBACK_HOME, DERIVED_CACHE_FILE).get(key)
+    if not isinstance(entry, dict):
+        return None
+    names, ran, diagnostics = (
+        entry.get("names"),
+        entry.get("ran"),
+        entry.get("diagnostics"),
+    )
+    if not (
+        isinstance(names, list)
+        and isinstance(ran, dict)
+        and isinstance(diagnostics, list)
+    ):
+        return None
+    return names, ran, diagnostics
+
+
+def _store_derivation(key: str, result: tuple[list[str], dict, list[dict]]) -> None:
+    names, ran, diagnostics = result
+    if any(d.get("code") == "feature_derivation_failed" for d in diagnostics):
+        return
+    target = ran["argv"][0]
+    # One entry per derive target: a new key for the same target replaces the old one.
+    entries = {
+        key_: entry
+        for key_, entry in derived_cache.read_json(
+            FEEDBACK_HOME, DERIVED_CACHE_FILE
+        ).items()
+        if isinstance(entry, dict) and entry.get("target") != target
+    }
+    entries[key] = {
+        "target": target,
+        "names": names,
+        "ran": ran,
+        "diagnostics": diagnostics,
+    }
+    derived_cache.write_json(FEEDBACK_HOME, DERIVED_CACHE_FILE, entries)
+
+
+def _command_names(selected: object) -> list[str]:
+    """Names from an explain ``commands`` value: a dict's keys, or a list of strings
+    or objects carrying ``name`` (or ``id``)."""
+    if isinstance(selected, dict):
+        candidates = list(selected)
+    elif isinstance(selected, list):
+        candidates = [
+            (item.get("name") or item.get("id")) if isinstance(item, dict) else item
+            for item in selected
+        ]
+    else:
+        candidates = []
+    return [
+        name
+        for name in candidates
+        if isinstance(name, str) and FEATURE_NAME_PATTERN.fullmatch(name)
+    ]
+
+
+def subcommand_allowlist(
+    capability: str, target: Path, *, timeout_s: float = DEFAULT_DERIVE_TIMEOUT_S
+) -> tuple[list[str], str]:
+    """(subcommand names, where they came from) for ``wrapper --feature-from-subcommand``.
+
+    Task 0082: the capability's feature declaration (declared plus derived names) when
+    it has one, else the ``commands`` list of ``TARGET explain --json``. Read once, at
+    generation time, so the adapter pays no introspection cost per call. An empty list
+    means no source answered.
+    """
+    declaration, path, artifact, _ = load_declaration(capability)
+    if declaration is not None:
+        names = [
+            item["name"]
+            for item in declaration.get("features", [])
+            if not item.get("retired", False)
+        ]
+        derived, _, _ = derive_features(declaration, artifact)
+        names = list(dict.fromkeys([*names, *derived]))
+        if names:
+            return names, f"declaration {path}"
+    env = dict(os.environ)
+    env["SKILL_FEEDBACK_DISABLE"] = "1"
+    try:
+        completed = subprocess.run(
+            [str(target), "explain", "--json"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            env=env,
+            check=False,
+        )
+        names = _command_names(json.loads(completed.stdout).get("commands"))
+    except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError):
+        names = []
+    return list(dict.fromkeys(names)), f"{target} explain --json"
 
 
 def feature_uses(events: list[dict], capability: str) -> dict[str, int]:
@@ -369,6 +524,9 @@ def feature_report(capability: str, events: list[dict]) -> dict:
             {"name": name, "source": "observed", "summary": None, "retired": False},
         )
     features = [{**entry, "uses": uses.get(name, 0)} for name, entry in entries.items()]
+    if capability == SELF_CAPABILITY:
+        for feature in features:
+            feature["counted"] = feature["name"] not in SELF_UNCOUNTED_COMMANDS
     if undeclared:
         diagnostics.append(
             _diagnostic(
@@ -393,7 +551,10 @@ def feature_report(capability: str, events: list[dict]) -> dict:
         "never_used": [
             f["name"]
             for f in features
-            if f["uses"] == 0 and not f["retired"] and f["source"] != "observed"
+            if f["uses"] == 0
+            and not f["retired"]
+            and f["source"] != "observed"
+            and f.get("counted", True)
         ],
         "undeclared_in_events": undeclared,
         "diagnostics": diagnostics,

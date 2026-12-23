@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0 — 2026-12-18
+
+- SOURCE accepts a bare skill name or workspace directory and resolves it to the artifact, the tracked source, then the hub copy; ambiguous names are refused with candidates (task 0015).
+- A refused apply prints each conflict's reason, files and fix, and `--json` includes `conflicts` (task 0016).
+
+## 0.4.0 — 2026-12-15
+
+- `SKILL.md` is a router; usage prints `skill-manager` instead of `_entry.py`; the stale `README.md` is removed (tasks: 0017, 0018).
+
+## 0.3.1 — 2026-12-14
+
+- The skill-feedback adapter records the invoked subcommand as the usage feature (allowlisted names only; any other argument never reaches the ledger), regenerated with skill-feedback 0.14.0 (skill-feedback task 0082).
+
 ## 0.3.0 — 2026-11-22
 
 - Add `onboard` to register installed skills the Manager does not track: adopt or install from a source found under `--search`, record Vercel-installed remote skills with their lock entry (`upstream`), and record sourceless installs as `installed-only`; `outdated`, `list`, and `doctor` report those origins without treating them as stale. (task: 0014)

@@ -1,3 +1,16 @@
+---
+schema_version: 2
+id: "prompt-engineering-structure"
+uid: "knowledge-prompt-engineering-structure"
+title: "Structure & ordering"
+role: "knowledge"
+status: "current"
+summary: "Order and delimit instructions, context, examples, input, and output cues."
+created: "2026-08-02"
+updated: "2026-08-02"
+owner: "prompt-engineering"
+---
+
 # Structure & ordering
 
 How to lay a prompt out. Structure moves accuracy as much as wording does (formatting alone changes

@@ -1,3 +1,16 @@
+---
+schema_version: 2
+id: "prompt-engineering-context-engineering"
+uid: "knowledge-prompt-engineering-context-engineering"
+title: "Context engineering — prompting for agents, tools & long horizons"
+role: "knowledge"
+status: "current"
+summary: "Construct stable agent context across tools and long horizons; separate composition from live measurement."
+created: "2026-08-02"
+updated: "2026-08-14"
+owner: "prompt-engineering"
+---
+
 # Context engineering — prompting for agents, tools & long horizons
 
 Prompt engineering is a _subset_ of **context engineering**: the systematic assembly of the whole

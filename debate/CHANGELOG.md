@@ -2,6 +2,12 @@
 
 The project is pre-alpha; public contracts can still change before the first supported release.
 
+## 0.4.0 — 2026-12-18
+
+- Hygiene release: `assets/cli.json`, a 13-case offline smoke manifest and lanes; SKILL.md is a router with the workflow in `knowledge/workflow.md`; the launcher works through symlinks (tasks 0106, 0108).
+- `engine/loop.py` is split into phase steps behind characterisation goldens; no behaviour change (task 0107).
+- `materials --backend` help no longer calls the `claude_code` backend free: it spends the Claude subscription.
+
 ## 0.3.0 — 2026-08-14
 
 - Add bounded, no-model-call backend capability probes and `debate doctor` human/JSON readiness
@@ -20,9 +26,9 @@ The project is pre-alpha; public contracts can still change before the first sup
 
 - Refactor Debate into a relocatable Agent Skill with a locked bundled runtime and installed-copy smoke test. (task: portfolio-0001-debate)
 
-## Legacy source history
+### Legacy source history
 
-### Collaborator-alpha preparation
+#### Collaborator-alpha preparation
 
 - Added a portable skill manifest and checkout-independent source wrapper.
 - Included runtime prompts, panels, schemas, and skill metadata in built wheels.
@@ -30,7 +36,7 @@ The project is pre-alpha; public contracts can still change before the first sup
 - Made newly created CLI artifacts private by default while restoring the caller's process umask.
 - Added publication-readiness, privacy/data-flow, and security documentation.
 
-### Known limitations
+#### Known limitations
 
 - License, public schema namespace, GitHub destination, and private vulnerability-reporting route
   still require owner decisions.

@@ -2,7 +2,8 @@
 # Relocatable agent-facing launcher for the bundled Debate runtime.
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Resolve through symlinks so a PATH link to this launcher still finds debate_cli.py beside it.
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 if ! command -v uv >/dev/null 2>&1; then
   echo "error: debate requires uv; install uv, then retry" >&2
   exit 127

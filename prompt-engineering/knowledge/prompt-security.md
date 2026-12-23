@@ -1,3 +1,16 @@
+---
+schema_version: 2
+id: "prompt-engineering-prompt-security"
+uid: "knowledge-prompt-engineering-prompt-security"
+title: "Prompt security for agentic context"
+role: "knowledge"
+status: "current"
+summary: "Define trust boundaries for external content, tool permissions, and structured outputs."
+created: "2026-08-14"
+updated: "2026-08-14"
+owner: "prompt-engineering"
+---
+
 # Prompt security for agentic context
 
 **Route:** `prompt_security`. Use for prompt injection, jailbreaks, tool-output

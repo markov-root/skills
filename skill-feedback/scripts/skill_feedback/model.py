@@ -6,219 +6,35 @@ import argparse
 import hashlib
 import re
 import uuid
-from dataclasses import dataclass
 from datetime import datetime, timezone
 
-
-@dataclass(frozen=True)
-class MetadataView:
-    """Body-free public projection for default list and review reads."""
-
-    id: str
-    skill: str
-    date: str
-    time: str
-    kind: str
-    status: str
-    feature: str | None
-    source_summary: str
-    integrity: str
-    author: str
-    session: str | None
-    invocation_id: str | None
-    signal: str
-    source: str | None
-    impact: str | None
-    outcome: str | None
-    privacy_reviewed: bool
-    updated: str | None
-    delivery: str
-    delivery_conflict: bool
-    entry_sha256: str
-    note_sha256: str
-    # Task 0036/0041 follow-through metadata: the linked task reference (normalised),
-    # that task's own frontmatter status, and whether the note was acted upon.
-    task: str | None = None
-    task_status: str | None = None
-    acted_upon: bool = False
-    # Task 0067: the release the note was recorded against, which copy it was
-    # read from, an older separate installed copy, and the recording body.
-    skill_version: str | None = None
-    artifact_copy: str | None = None
-    installed_version: str | None = None
-    installed_stale: bool | None = None
-    recorder: dict | None = None
-
-    def to_dict(self) -> dict:
-        """Return the only supported public serialization shape."""
-        return {
-            "id": self.id,
-            "skill": self.skill,
-            "date": self.date,
-            "time": self.time,
-            "kind": self.kind,
-            "status": self.status,
-            "feature": self.feature,
-            "source-summary": self.source_summary,
-            "integrity": self.integrity,
-            "author": self.author,
-            "session": self.session,
-            "invocation_id": self.invocation_id,
-            "signal": self.signal,
-            "source": self.source,
-            "impact": self.impact,
-            "outcome": self.outcome,
-            "privacy_reviewed": self.privacy_reviewed,
-            "updated": self.updated,
-            "delivery": self.delivery,
-            "delivery_conflict": self.delivery_conflict,
-            "entry_sha256": self.entry_sha256,
-            "note_sha256": self.note_sha256,
-            "task": self.task,
-            "task_status": self.task_status,
-            "acted_upon": self.acted_upon,
-            "skill_version": self.skill_version,
-            "artifact_copy": self.artifact_copy,
-            "installed_version": self.installed_version,
-            "installed_stale": self.installed_stale,
-            "recorder": dict(self.recorder)
-            if self.recorder
-            else {"harness": None, "model": None, "sandbox": None},
-        }
+# Task 0073: the record dataclasses live in ``records`` and load on first use, so
+# the ``run`` and ``hook`` hot paths never pay for ``dataclasses``.
+_RECORDS = frozenset(
+    {
+        "MetadataView",
+        "BodyHandle",
+        "ScopedBodyInput",
+        "BodyInspectionRequest",
+        "PromotionAuthorization",
+        "ObservationAuthority",
+        "DispositionAuthority",
+        "ReviewAuthority",
+        "PrivacyReviewRequest",
+        "TransitionResult",
+    }
+)
 
 
-@dataclass(frozen=True)
-class BodyHandle:
-    """Opaque, non-authorizing reference to one immutable body revision."""
+def __getattr__(name: str):
+    """Re-export a record type from ``records`` on first access (PEP 562)."""
+    if name in _RECORDS:
+        from . import records
 
-    feedback_id: str
-    entry_sha256: str
-
-
-@dataclass(frozen=True)
-class ScopedBodyInput:
-    """One read-only body made available to an isolation provider."""
-
-    feedback_id: str
-    path: str
-    body_count: int = 1
-    read_only: bool = True
-
-
-@dataclass(frozen=True)
-class BodyInspectionRequest:
-    """Fail-closed request contract for an external isolation provider."""
-
-    body_handle: BodyHandle
-    scoped_inputs: tuple[ScopedBodyInput, ...]
-    read_only: bool = True
-    mutation_dispatcher: None = None
-    inherited_credentials: tuple[str, ...] = ()
-    inherited_fds: tuple[int, ...] = ()
-    writable_paths: tuple[str, ...] = ()
-    network_allowed: bool = False
-
-
-@dataclass(frozen=True)
-class PromotionAuthorization:
-    """Origin-authenticated, TOCTOU-bound promotion grant (AC-7 / R6).
-
-    ``source_sha256`` and ``ledger_head`` pin the exact bytes and ledger the
-    authorization was issued against; ``apply_delivery`` re-reads both under the
-    notes lock and refuses to promote changed bytes or a moved ledger head. The
-    ``block`` is the exact verified record bytes to append — never re-derived
-    from whatever happens to be on disk at apply time.
-    """
-
-    feedback_id: str
-    skill: str
-    filename: str
-    source_path: str
-    destination_dir: str
-    outbox_status_path: str
-    destination_status_path: str
-    delivery_path: str
-    source_original: str
-    source_sha256: str
-    ledger_head: str
-    ledger_path: str
-    notes_lock_path: str
-    block: str
-    entry_sha256: str
-    note_sha256: str
-    origin_event_id: str
-    privacy_scanner_version: int
-    privacy_review_required: bool
-    note_action: str
-    status_action: str
-    start: int
-    end: int
-    pending_status: dict | None
-
-
-@dataclass(frozen=True)
-class ObservationAuthority:
-    """Immutable provenance derived from one observation ledger event."""
-
-    feedback_id: str
-    skill: str
-    kind: str
-    author: str | None
-    actor_type: str
-    signal: str
-    source: str
-    feature: str | None
-    impact: str
-    outcome: str
-    invocation_id: str | None
-    session: str | None
-    tags: tuple[str, ...]
-    note_sha256: str
-    body_sha256: str | None
-    entry_sha256: str | None
-    canonicalization: str | None
-    note_file: str
-    delivery: str
-    event_id: str
-
-
-@dataclass(frozen=True)
-class DispositionAuthority:
-    """Immutable latest disposition derived from the event ledger."""
-
-    feedback_id: str
-    status: str
-    rationale_sha256: str
-    links_json: str
-    event_id: str
-
-    @property
-    def links(self) -> dict:
-        import json
-
-        return json.loads(self.links_json)
-
-
-@dataclass(frozen=True)
-class ReviewAuthority:
-    """Immutable privacy-review authority introduced at the AC-6 seam."""
-
-    feedback_id: str
-    entry_sha256: str
-    findings_sha256: str
-    scanner_version: int
-    event_id: str
-
-
-@dataclass(frozen=True)
-class PrivacyReviewRequest:
-    """Content-free tuple that an operator capability must authorize."""
-
-    skill: str
-    feedback_id: str
-    entry_sha256: str
-    findings_sha256: str
-    scanner_version: int
+        value = getattr(records, name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 # ``preserve`` and ``rating`` are the ADR 0023 structured kinds; ``praise`` stays readable
@@ -250,7 +66,11 @@ LEGAL_TRANSITIONS = {
         "declined",
         "duplicate",
     },
-    "planned": {"fix_candidate"},
+    # Task 0077 AC-2: a planned note may be re-linked to another task
+    # (planned -> planned), or found real-but-no-action (observed) or out of scope
+    # (declined, rationale required). It still reaches `resolved` only through
+    # fix_candidate with a receipt (ADR 0018 R1).
+    "planned": {"fix_candidate", "planned", "observed", "declined"},
     "fix_candidate": {"resolved"},
     "observed": {"preserve", "open"},
     "resolved": {"open"},  # reopen (lifecycle); driven by the reopen command
@@ -264,10 +84,9 @@ VERIFICATION_RECEIPT_REQUIRED = "verification receipt required"
 ILLEGAL_TRANSITION = "illegal transition"
 
 
-@dataclass(frozen=True)
-class TransitionResult:
-    allowed: bool
-    error: str | None = None
+def allowed_targets(current_status: str) -> list[str]:
+    """Statuses reachable from *current_status* by triage, sorted (task 0077 AC-2)."""
+    return sorted(LEGAL_TRANSITIONS.get(current_status, set()))
 
 
 def evaluate_transition(
@@ -286,6 +105,8 @@ def evaluate_transition(
     'illegal transition' while open/fix_candidate->resolved without a receipt is
     'resolution receipt required'.
     """
+    from .records import TransitionResult
+
     if target_status not in STATUSES:
         return TransitionResult(False, ILLEGAL_TRANSITION)
     if target_status not in LEGAL_TRANSITIONS.get(current_status, set()):
@@ -324,6 +145,11 @@ def canonical_source(value: str) -> str:
 IMPACTS = ("low", "medium", "high", "unknown")
 
 OUTCOMES = ("success", "partial", "failure", "abandoned", "unknown")
+
+# Task 0081: a finish's exit_code is the target's status as `run` saw it;
+# a negative value means the target was terminated by that signal number.
+EXIT_CODE_MIN = -128
+EXIT_CODE_MAX = 255
 
 # --- C4 honest evidence classes (ADR 0021) ---------------------------------
 
@@ -437,17 +263,25 @@ AUTOMATIC_COLLECTION_MODES = ("off", "manifest_opt_in")
 WRAPPER_SCHEMA_VERSION = 1
 
 WRAPPER_MARKER = "# skill-feedback-managed-wrapper: v1"
+FEATURE_SCOPE_MARKER = "# skill-feedback-coverage-scope: feature"
 # A hand-written boundary that itself routes every call through `skill-feedback run` (for
 # example a router whose feature depends on the arguments). Counted as instrumented by coverage,
 # but never treated as a generated adapter, so `wrapper --apply` will not reconcile it.
 SELF_INSTRUMENTED_MARKER = "# skill-feedback-self-instrumented: v1"
 
 SKILL_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
-# Non-skill capability ids (task 0058). Mirrors hooks.CAPABILITY_KINDS/PATTERN;
-# hooks may not import model under the locked import DAG, so the two are kept equal
-# by test_features.
+# Non-skill capability ids (task 0058). The one definition (task 0074): hooks,
+# features and the CLI import these rather than keeping their own copies.
 CAPABILITY_KINDS = ("mcp", "cli", "tool", "plugin")
-CAPABILITY_NAME_PART = re.compile(r"^[a-z0-9][a-z0-9.-]{0,63}$")
+_CAPABILITY_NAME = r"[a-z0-9][a-z0-9.-]{0,63}"
+#: The part after ``kind:`` (or a bare capability name); dots are allowed.
+CAPABILITY_NAME_PART = re.compile(rf"^{_CAPABILITY_NAME}$")
+#: A whole capability id: an optional ``mcp:``/``cli:``/``tool:``/``plugin:`` kind.
+CAPABILITY_PATTERN = re.compile(
+    rf"^(?:(?:{'|'.join(CAPABILITY_KINDS)}):)?{_CAPABILITY_NAME}$"
+)
+#: A declared feature name; keeps underscores so MCP tool names match.
+FEATURE_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 
 
 class FeedbackError(RuntimeError):
@@ -534,7 +368,7 @@ def _validate_skill_reference(name: str) -> str:
     form — where *each* colon-separated part follows the same 64-character
     lowercase rule. More than one colon is invalid. A capability id (task 0058)
     is ``mcp:``/``cli:``/``tool:``/``plugin:`` followed by a part that may also
-    contain dots (``plugin:docent.docent``), matching ``hooks.CAPABILITY_PATTERN``.
+    contain dots (``plugin:docent.docent``), matching :data:`CAPABILITY_PATTERN`.
     """
     parts = name.split(":")
     if (
@@ -622,7 +456,10 @@ def _validate_event(event: dict, *, reading: bool = False) -> None:
         if not isinstance(event.get("payload"), dict):
             raise FeedbackError("event payload must be an object")
         privacy = event.get("privacy")
-        if not isinstance(privacy, dict) or privacy.get("content_included") is not False:
+        if (
+            not isinstance(privacy, dict)
+            or privacy.get("content_included") is not False
+        ):
             raise FeedbackError("event privacy.content_included must be false")
         raise UnknownEventType(f"unknown event type {event['event_type']!r}")
     if not event.get("event_id") or not event.get("occurred_at"):
@@ -753,6 +590,30 @@ def _validate_event(event: dict, *, reading: bool = False) -> None:
                 raise FeedbackError(
                     f"invocation.finished metric {name} must be non-negative"
                 )
+        # Task 0081: optional; events written before it carry neither field.
+        exit_code = payload.get("exit_code")
+        if "exit_code" in payload and (
+            not isinstance(exit_code, int)
+            or isinstance(exit_code, bool)
+            or not EXIT_CODE_MIN <= exit_code <= EXIT_CODE_MAX
+        ):
+            raise FeedbackError(
+                f"invocation.finished exit_code must be an integer from "
+                f"{EXIT_CODE_MIN} to {EXIT_CODE_MAX}"
+            )
+        control_state = payload.get("control_state")
+        if "control_state" in payload:
+            if not isinstance(control_state, bool):
+                raise FeedbackError(
+                    "invocation.finished control_state must be a boolean"
+                )
+            if control_state and (
+                "exit_code" not in payload or payload["outcome"] != "success"
+            ):
+                raise FeedbackError(
+                    "invocation.finished control_state needs an exit_code and "
+                    "outcome success"
+                )
         _validate_evidence(payload["evidence"])
     elif event_type == "observation.recorded":
         if payload["kind"] not in KINDS:
@@ -778,6 +639,12 @@ def _validate_event(event: dict, *, reading: bool = False) -> None:
             raise FeedbackError("observation.recorded record_sha256 is inconsistent")
         if "canonicalization" in payload and payload["canonicalization"] != "body-v1":
             raise FeedbackError("observation.recorded canonicalization is invalid")
+        if "links" in payload and not (
+            isinstance(payload["links"], dict)
+            and set(payload["links"]) <= set(OBSERVATION_LINK_KEYS)
+            and all(isinstance(v, str) and v for v in payload["links"].values())
+        ):
+            raise FeedbackError("observation.recorded links is invalid")
         if "note_digest" in payload:
             digest = payload["note_digest"]
             if (
@@ -990,7 +857,10 @@ def _validate_event(event: dict, *, reading: bool = False) -> None:
                     f"pilot.authorized {field} must be a non-empty string"
                 )
     elif event_type == "privacy.review.acknowledged":
-        if set(payload) != required_payload:
+        # Writers emit exactly the content-free fields. Readers (task 0074) accept an
+        # extra key a newer writer added; they read only the named fields, so the
+        # event stays usable instead of making the whole ledger unreadable.
+        if not reading and set(payload) != required_payload:
             raise FeedbackError(
                 "privacy.review.acknowledged payload must be content-free and exact"
             )
@@ -1140,3 +1010,27 @@ def _positive_int(value: str) -> int:
     if parsed < 1:
         raise argparse.ArgumentTypeError("must be at least 1")
     return parsed
+
+
+UPSTREAM_MAX_LENGTH = 300
+#: Link keys an observation may carry at record time (task 0092 AC-5).
+OBSERVATION_LINK_KEYS = ("upstream",)
+
+
+def _upstream_value(value: str | None) -> str | None:
+    """Normalize ``--upstream URL-OR-REF``: one line, at most 300 characters.
+
+    The privacy screen runs separately on the links object before persistence.
+    """
+    if value is None:
+        return None
+    text = value.strip()
+    if not text:
+        raise UsageError("--upstream needs a URL or reference")
+    if len(text) > UPSTREAM_MAX_LENGTH or any(
+        ord(char) < 32 or ord(char) == 127 for char in text
+    ):
+        raise UsageError(
+            f"--upstream must be one line of at most {UPSTREAM_MAX_LENGTH} characters"
+        )
+    return text

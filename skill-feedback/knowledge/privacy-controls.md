@@ -33,19 +33,26 @@ upgrade cannot silently split one ledger across two roots.
 
 ## 2. Data map
 
-| Store | Contains | Location | Managed deletion |
-| --- | --- | --- | --- |
-| Qualitative notes | User/agent observation text and Markdown metadata | `<skill-repo>/docs/feedback/*.md` | No; repository owner manages it |
-| Pending qualitative notes | Notes whose canonical skill source is read-only or unavailable | `$SKILL_FEEDBACK_HOME/note-outbox/<skill>/docs/feedback/*.md` | No automatic deletion; deliver/triage explicitly |
-| Dispositions | Status, rationale, and task/test links | `<skill-repo>/docs/feedback/.status.json` | No; repository owner manages it |
-| Delivery dispositions | Relative outbox/source locations, entry/note hashes, delivery time | `<skill-repo>/docs/feedback/.delivery.json` | No; repository owner manages it |
-| Event ledger | Structured invocation, outcome, observation reference, and disposition events | `$SKILL_FEEDBACK_HOME/events.jsonl` | Yes |
-| Privacy configuration | Content/automation gates, retention mode, and identifier/location policy | `$SKILL_FEEDBACK_HOME/privacy.json` | Direct local configuration |
-| Session hash key | Random 32-byte key used only for local session pseudonyms | `$SKILL_FEEDBACK_HOME/session-hash.key` | Delete only if future session joins are no longer needed |
-| Event lock | No user data | `$SKILL_FEEDBACK_HOME/.events.lock` | May remain after ledger deletion |
-| Note lock | No user data | `$SKILL_FEEDBACK_HOME/.notes.lock` | May remain after note migration |
-| Session-key lock | No user data | `$SKILL_FEEDBACK_HOME/.session-key.lock` | May remain after first key creation |
-| Explicit exports | A selected copy of ledger events | Operator-selected path | No; operator manages each copy |
+| Store                     | Contains                                                                      | Location                                                      | Managed deletion                                         |
+| ------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------- |
+| Qualitative notes         | User/agent observation text and Markdown metadata                             | `<skill-repo>/docs/feedback/*.md`                             | No; repository owner manages it                          |
+| Pending qualitative notes | Notes whose canonical skill source is read-only or unavailable                | `$SKILL_FEEDBACK_HOME/note-outbox/<skill>/docs/feedback/*.md` | No automatic deletion; deliver/triage explicitly         |
+| Dispositions              | Status, rationale, and task/test links                                        | `<skill-repo>/docs/feedback/.status.json`                     | No; repository owner manages it                          |
+| Delivery dispositions     | Relative outbox/source locations, entry/note hashes, delivery time            | `<skill-repo>/docs/feedback/.delivery.json`                   | No; repository owner manages it                          |
+| Event ledger              | Structured invocation, outcome, observation reference, and disposition events | `$SKILL_FEEDBACK_HOME/events.jsonl`                           | Yes                                                      |
+| Privacy configuration     | Content/automation gates, retention mode, and identifier/location policy      | `$SKILL_FEEDBACK_HOME/privacy.json`                           | Direct local configuration                               |
+| Session hash key          | Random 32-byte key used only for local session pseudonyms                     | `$SKILL_FEEDBACK_HOME/session-hash.key`                       | Delete only if future session joins are no longer needed |
+| Event lock                | No user data                                                                  | `$SKILL_FEEDBACK_HOME/.events.lock`                           | May remain after ledger deletion                         |
+| Note lock                 | No user data                                                                  | `$SKILL_FEEDBACK_HOME/.notes.lock`                            | May remain after note migration                          |
+| Session-key lock          | No user data                                                                  | `$SKILL_FEEDBACK_HOME/.session-key.lock`                      | May remain after first key creation                      |
+| Explicit exports          | A selected copy of ledger events                                              | Operator-selected path                                        | No; operator manages each copy                           |
+
+Plugin skills (`plugin:name` or `pluginname:skill`) have no source, so their notes always go to the
+pending outbox (`:` becomes `--` in the folder name); `where`, `onboard` and `doctor` report them as
+`home_state: no_canonical_home`. To write nothing into a repository (a read-only task), pass
+`--outbox` or set `SKILL_FEEDBACK_NOTE_TARGET=outbox`; `where --json` reports `target_reason`.
+Notes for a skill that exists only as an installed copy are lost on reinstall (`where --json`
+reports `upgrade_durable: false`); deliver them before upgrading.
 
 The CLI has no third-party processor and makes no network request. Filesystem backups, snapshots,
 repository history, and copies made by other programs are outside its deletion boundary.
@@ -58,17 +65,17 @@ implementation detail rather than copied into the event as an absolute machine p
 
 ## 3. Captured event fields and purposes
 
-| Field group | Fields | Purpose |
-| --- | --- | --- |
-| Contract | `schema_version`, `event_id`, `event_type`, `occurred_at` | Parsing, uniqueness, ordering, and migration |
-| Capability | `skill.name`, `skill.version`, `invocation_id` | Attribute results to a capability version and join lifecycle events |
-| Runtime context | keyed `session.id`, `session.harness`, `task.class`, `tags` | Diagnose harness/task-specific behavior without storing raw session identity |
-| Provenance | `actor.type`, `actor.id`, `source` | Distinguish user, agent, automation, and evaluation evidence |
-| Privacy | `content_included`, `redacted` | Make content handling explicit on every event |
-| Backend | `router`, `provider`, `model`, `effort` | Separate skill effects from interchangeable intelligence backends |
-| Result | `outcome`, duration/cost/token/retry metrics, evidence references | Measure behavior, costs, and acceptance evidence |
-| Observation | feedback ID, kind, signal, feature, impact, outcome, note hash/repo-relative path | Join a central event to a repository note without copying its body or machine path |
-| Disposition | feedback ID, status, rationale hash, task/issue/commit/test links | Close the improvement loop without copying rationale content |
+| Field group     | Fields                                                                            | Purpose                                                                            |
+| --------------- | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Contract        | `schema_version`, `event_id`, `event_type`, `occurred_at`                         | Parsing, uniqueness, ordering, and migration                                       |
+| Capability      | `skill.name`, `skill.version`, `invocation_id`                                    | Attribute results to a capability version and join lifecycle events                |
+| Runtime context | keyed `session.id`, `session.harness`, `task.class`, `tags`                       | Diagnose harness/task-specific behavior without storing raw session identity       |
+| Provenance      | `actor.type`, `actor.id`, `source`                                                | Distinguish user, agent, automation, and evaluation evidence                       |
+| Privacy         | `content_included`, `redacted`                                                    | Make content handling explicit on every event                                      |
+| Backend         | `router`, `provider`, `model`, `effort`                                           | Separate skill effects from interchangeable intelligence backends                  |
+| Result          | `outcome`, duration/cost/token/retry metrics, evidence references                 | Measure behavior, costs, and acceptance evidence                                   |
+| Observation     | feedback ID, kind, signal, feature, impact, outcome, note hash/repo-relative path | Join a central event to a repository note without copying its body or machine path |
+| Disposition     | feedback ID, status, rationale hash, task/issue/commit/test links                 | Close the improvement loop without copying rationale content                       |
 
 Unknown facts remain null. Evidence values are references, not automatic file ingestion.
 
@@ -76,8 +83,8 @@ Unknown facts remain null. Evidence values are references, not automatic file in
 
 ```bash
 # Inspect schema, permissions, content/secret findings, and the automatic-collection gate:
-skill-feedback doctor --json
-skill-feedback doctor --fix-permissions
+skill-feedback doctor --json  # <!-- illustrative -->
+skill-feedback doctor --fix-permissions  # <!-- illustrative -->
 
 # Audit human-readable observations and disposition rationales without returning their prose:
 skill-feedback privacy-check
@@ -92,16 +99,16 @@ skill-feedback export --skill debate --after 2026-07-01T00:00:00Z
 skill-feedback export --session SESSION --out session.jsonl
 
 # Explicitly retain all minimized events:
-skill-feedback retention --forever
+skill-feedback retention --forever  # <!-- illustrative -->
 
 # Permit commands that execute through Feedback-owned source adapters:
-skill-feedback collection --manifest-opt-in
+skill-feedback collection --manifest-opt-in  # <!-- illustrative -->
 
 # Disable every automatic wrapper without editing manifests:
-skill-feedback collection --off
+skill-feedback collection --off  # <!-- illustrative -->
 
 # Or configure bounded retention; this writes policy and shows a deletion plan:
-skill-feedback retention --days 90 --json
+skill-feedback retention --days 90 --json  # <!-- illustrative -->
 
 # Apply the configured policy explicitly:
 skill-feedback retention --apply
@@ -111,7 +118,7 @@ skill-feedback delete --invocation USE_ID --json
 skill-feedback delete --invocation USE_ID --apply
 
 # Upgrade legacy raw session IDs and absolute note paths:
-skill-feedback doctor --migrate-privacy
+skill-feedback doctor --migrate-privacy  # <!-- illustrative -->
 
 # Preview or explicitly apply pending-note promotion:
 skill-feedback deliver

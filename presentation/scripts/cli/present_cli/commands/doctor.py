@@ -134,10 +134,10 @@ def doctor(ns, res: Result) -> Result:
                 f"{tool} not found; {used_for} will be unavailable.",
                 next=hint,
             )
-    eng = shutil.which("engineering")
+    eng = shutil.which("documentation")
     capabilities.append(
         _check(
-            "engineering",
+            "documentation",
             bool(eng),
             eng or "not on PATH",
             used_for="record allocation in `talk new` (task 0004)",
@@ -146,9 +146,9 @@ def doctor(ns, res: Result) -> Result:
     if not eng:
         res.warn(
             "capability_unavailable",
-            "software-engineering `engineering` CLI not found; `talk new` will "
+            "`documentation` CLI not found; `talk new` will "
             "scaffold records without allocating them.",
-            next="install the software-engineering skill",
+            next="install the documentation skill",
         )
     for name, (rel, used_for, hint) in NEIGHBOURS.items():
         path = find_neighbour(name, rel)

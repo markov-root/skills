@@ -18,9 +18,10 @@ when explicitly declared. Dependencies and command behavior stay with their skil
 
 ```sh
 python3 <skill-root>/scripts/skill-manager cli <installed-artifact>
-python3 <skill-root>/scripts/skill-manager cli <installed-artifact> --apply
-python3 <skill-root>/scripts/skill-manager cli <installed-artifact> --remove --apply
 ```
+
+<!-- illustrative --> The preview above writes nothing. `skill-manager cli <installed-artifact> --apply`
+writes the launchers and `skill-manager cli <installed-artifact> --remove --apply` removes owned ones.
 
 The default destination is `~/.local/bin`; `--bin-dir` overrides it. The directory
 must already be in the user's PATH to use bare names; shell configuration belongs

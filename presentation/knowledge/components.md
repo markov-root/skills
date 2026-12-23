@@ -6,7 +6,7 @@ Decks are assembled from the skill's component library: native charts, quote sli
 chains, comparisons, numbered cards, statistics in context, contents and section dividers, source
 footers, and the rest.
 
-- **The authoritative catalogue is the gallery,** not this file: `present components gallery`
+- **The authoritative catalogue is the gallery,** not this file: `present components gallery` <!-- illustrative -->
   renders one slide per component and variant. Each component has a JSON Schema for its
   arguments, and `slides.yaml` is validated against it before anything renders.
 - **One component per slide type.** Every chart slide uses the chart component, every quote the
@@ -26,7 +26,7 @@ footers, and the rest.
   (with no `rail`) drops the side panel and the divider — the visual spans the full content
   width and the takeaway renders as one line under the content; omit `takeaway` and the title
   carries it instead. Default slides that pass a `rail` are unchanged.
-- Preview before a version: `present deck build --dry-run --out <dir>` (full-size page PNGs).
+- Preview before a version: `present deck build --dry-run --out <dir>` (full-size page PNGs). <!-- illustrative -->
 - Promoted from the Japan pilot (1.6.0): `capability_index` (record step lines over greyed
   systems, gutter labels), `waffle`, `score_table` (heat table, provider-icon headers),
   `defense_in_depth`; `chart_xy` series options `step`, `yerr`, `end_label`.
@@ -61,7 +61,7 @@ footers, and the rest.
   **`pyramid`**, **`cycle`**, **`progress_ring`** (ring or pie), **`process_flow`** (`chevron`,
   `line`, `vertical`) and **`table`** (a native table), and **`layout_grid`** with the helpers
   `zones()` / `grid_cells()` that document where things sit (full, title_left, split, thirds,
-  quarters, agenda, rail_right, band). Use `present components show <name>` for the YAML shape.
+  quarters, agenda, rail_right, band). Use `present components show <name>` for the YAML shape. <!-- illustrative -->
   Dark and light: `section_break` is the one slide that picks a ground; every other component
   follows the deck's frame.
 
@@ -125,7 +125,7 @@ role falls back to ink or muted.
 - **Quote text values, or use block style.** An unquoted comma inside a flow mapping
   (`with: { title: Fixes, by month }`) silently truncates the text, and no schema can catch it.
 - `component: custom` dispatches to `src/custom.py` (or, when `with: {group: <name>}` names an
-  existing `src/custom_<group>.py`, straight to that module), and `present deck check` reports
+  existing `src/custom_<group>.py`, straight to that module), and `present deck check` reports <!-- illustrative -->
   every use.
 - **The custom-module contract (task 0029).** A module defines `render(prs, base, slide, cx, dk)`
   and may declare a literal `declare = {"with": [...] | {"*": [...], "<fn>": [...]}, "sources":
@@ -154,11 +154,11 @@ Recurring slides and visuals live in the repository's `library/` and are pinned
 (`use: library/slides/<id>@<selector>`, or a visual pin). They are never copied. An adaptation is
 a new item that records `derived_from`.
 
-- `present library promote <talk>/<module> --slide <id>` turns a talk slide into a library slide
-  (1.0.0) and rewrites it to `use: …@latest`. `present library promote <talk>/visuals/<slug>`
+- `present library promote <talk>/<module> --slide <id>` turns a talk slide into a library slide <!-- illustrative -->
+  (1.0.0) and rewrites it to `use: …@latest`. `present library promote <talk>/visuals/<slug>` <!-- illustrative -->
   moves a visual and turns its pins into `library: {<slug>: <selector>}` in `deck.yaml`.
-- Edit `library/slides/<id>/src/`, then `present library bump`. Talks pinning `@latest` change at
+- Edit `library/slides/<id>/src/`, then `present library bump`. Talks pinning `@latest` change at <!-- illustrative -->
   their next build; pin an exact version to hold one still. The deck receipt records the version.
 - Retire an item with `retired: true` (and a `retired_note`) in its `library-slide.yaml` or
-  `library-visual.yaml`. `present validate` blocks talks that still pin it and warns about items
-  no talk pins. `present library list` shows who pins what.
+  `library-visual.yaml`. `present validate` blocks talks that still pin it and warns about items <!-- illustrative -->
+  no talk pins. `present library list` shows who pins what. <!-- illustrative -->

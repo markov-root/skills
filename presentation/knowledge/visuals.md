@@ -32,7 +32,7 @@ the native slides share one palette.
 
 ## Layout
 
-Each talk has one visuals project in `<talk>/visuals/`. The first `present visual new` adopts it
+Each talk has one visuals project in `<talk>/visuals/`. The first `present visual new` adopts it <!-- illustrative -->
 by running `visuals init` there (its parent holds `audience/talk.yaml`) and writes the brand theme
 generated from the token file. The resulting `visuals.toml` that keeps each graphic in
 `<talk>/visuals/<slug>/` and joins every module's `modules/*/deck/deck.yaml`, so `visuals`
@@ -41,10 +41,14 @@ can check which versions the decks pin.
 ## From graphic to slide
 
 ```sh
-present visual new <slug> [--talk <talk>] [--kind diagram|figure|poster|presentation]
+# <!-- illustrative -->
+present visual new <slug> --kind diagram
 # edit the graphic's source (HTML/CSS/data) in <talk>/visuals/<slug>/
+# <!-- illustrative -->
 present visual render <slug> [--talk <talk>]           # render PNG frames into a new immutable version
+# <!-- illustrative -->
 present visual publish <slug> <vX.Y.Z> [--talk <talk>] # make that version the published `latest`
+# <!-- illustrative -->
 present visual show <slug> [--talk <talk>]             # published version, frames, and the pin to use
 ```
 
@@ -73,12 +77,12 @@ frame, or a version with no PNG frames fails the build with a message naming the
 ## Reuse across talks
 
 A graphic used by more than one talk belongs in the repository's `library/`, not copied:
-`present library promote <talk>/visuals/<slug>` moves it and rewrites the pins to
+`present library promote <talk>/visuals/<slug>` moves it and rewrites the pins to <!-- illustrative -->
 `library: {<slug>: <selector>}`. Retiring a library visual (`retired: true`) makes
-`present validate` block talks that still pin it.
+`present validate` block talks that still pin it. <!-- illustrative -->
 
 ## Division of checks
 
 - `visuals check`, `measure` and `validate` judge the graphic itself (geometry, fonts, contrast
   candidates, render receipts).
-- `present deck` and `present validate` judge its use: pinned, published, placed, and native-first.
+- `present deck check` and `present validate` judge its use: pinned, published, placed, and native-first. <!-- illustrative -->

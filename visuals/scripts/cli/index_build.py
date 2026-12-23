@@ -57,6 +57,7 @@ from pathlib import Path
 
 import config as config_module
 import store
+import consumer_join
 import validate as validate_module
 import visual_style
 
@@ -607,7 +608,7 @@ def build_index(config_resolved) -> IndexReport:
     manifests, _unmatched = config_module.consumer_manifest_paths(config_resolved)
     visuals_dir = config_resolved.visuals_dir
     all_refs = [ref for m in manifests
-                for ref in validate_module.consumer_refs(m, root, visuals_dir)]
+                for ref in consumer_join.consumer_refs(m, root, visuals_dir)]
     local = [r for r in all_refs if r.kind == "local"]
     refs: list[str] = []
     for r in local:
@@ -621,8 +622,8 @@ def build_index(config_resolved) -> IndexReport:
     # manifest keeps its own base (validate's public visuals_base); deck.yaml
     # keys are relative to paths.visuals.
     primary = manifests[0] if manifests else config_resolved.registry_paths["consumer_manifest"]
-    legacy_single = len(manifests) <= 1 and not validate_module.is_deck_manifest(primary)
-    base = validate_module.visuals_base(primary, root) if legacy_single else visuals_dir
+    legacy_single = len(manifests) <= 1 and not consumer_join.is_deck_manifest(primary)
+    base = consumer_join.visuals_base(primary, root) if legacy_single else visuals_dir
 
     report = IndexReport(
         root=root, manifest_path=primary,
@@ -667,8 +668,8 @@ def _row_for(
     validation,
     config_resolved,
 ) -> Row:
-    slug = validate_module.visual_slug(vdir, root)
-    join_slug = validate_module.visual_slug(vdir, base)
+    slug = consumer_join.visual_slug(vdir, root)
+    join_slug = consumer_join.visual_slug(vdir, base)
     versions = store.existing_versions(vdir)
 
     latest_status, latest_target, current_version, cause = _latest_state(vdir, versions)

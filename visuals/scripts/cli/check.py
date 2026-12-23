@@ -21,7 +21,8 @@ import uuid
 from pathlib import Path
 
 import measure
-import render
+import browser
+import render_inputs
 import config
 
 GATES = config.MEASUREMENT_ADVISORIES
@@ -314,31 +315,31 @@ def evaluate(report: dict, selected: tuple[str, ...], thresholds: dict[str, floa
 
 def _capture(report: dict, start: Path) -> dict[str, bytes]:
     """Capture each measured page again and require identical screenshot hashes."""
-    cfg_module, cfg = render._load_config(start)
-    visual, source, web_root = render.locate_visual(report["slug"], start, cfg)
-    render.check_source_under_root(source, web_root)
-    frames, _ = render.parse_manifest(source / render.MANIFEST_NAME)
+    cfg_module, cfg = render_inputs.load_config(start)
+    visual, source, web_root = render_inputs.locate_visual(report["slug"], start, cfg)
+    render_inputs.check_source_under_root(source, web_root)
+    frames, _ = render_inputs.parse_manifest(source / render_inputs.MANIFEST_NAME)
     src_rel = source.resolve().relative_to(web_root.resolve()).as_posix()
-    server = render._Server(web_root)
+    server = browser.StaticServer(web_root)
     images: dict[str, bytes] = {}
     try:
-        chrome = render._Chrome(render.find_chrome())
+        chrome = browser.Chrome(browser.find_chrome())
         try:
             for frame in frames:
                 url = server.url(src_rel, frame.url)
-                signalled = render.page_implements_signal(server, src_rel, frame.url)
-                target, sid = measure._open_frame(chrome, url, frame.name,
+                signalled = browser.page_implements_signal(server, src_rel, frame.url)
+                target, sid = browser.open_frame(chrome, url, frame.name,
                                                   report["canvas"]["width"],
                                                   report["canvas"]["height"], signalled)
                 try:
-                    response = chrome._send_wait("Page.captureScreenshot", {"format": "png"}, sid, 60)
+                    response = chrome.request("Page.captureScreenshot", {"format": "png"}, sid, 60)
                     data = base64.b64decode(response["result"]["data"])
                     digest = hashlib.sha256(data).hexdigest()
                     if digest != report["frames"][frame.name]["screenshot_sha256_before"]:
                         raise CheckError(f"frame {frame.name}: capture differs from measured screenshot")
                     images[frame.name] = data
                 finally:
-                    chrome._send("Target.closeTarget", {"targetId": target})
+                    chrome.send("Target.closeTarget", {"targetId": target})
         finally:
             chrome.close()
     finally:
@@ -407,14 +408,14 @@ def emit_ladder(report: dict, measured: dict, images: dict[str, bytes],
 
 
 def check_visual(slug: str, start: Path, output: Path | None = None) -> dict:
-    cfg_module, cfg = render._load_config(start)
+    cfg_module, cfg = render_inputs.load_config(start)
     if cfg is None:
         raise CheckError("an adopted project is required for project-selected gates")
     report = measure.measure_visual(slug=slug, start=start)
     result = evaluate(report, cfg.advisory_checks, cfg.check_thresholds)
     margin = cfg.check_thresholds.get("crop_margin_px")
     images = _capture(report, start)
-    visual, _, _ = render.locate_visual(slug, start, cfg)
+    visual, _, _ = render_inputs.locate_visual(slug, start, cfg)
     destination = output or visual / "checks" / uuid.uuid4().hex
     emit_ladder(report, result, images, destination, margin)
     return result

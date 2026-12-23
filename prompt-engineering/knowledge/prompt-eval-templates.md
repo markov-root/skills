@@ -1,3 +1,16 @@
+---
+schema_version: 2
+id: "prompt-engineering-prompt-eval-templates"
+uid: "knowledge-prompt-engineering-prompt-eval-templates"
+title: "Prompt evaluation templates"
+role: "knowledge"
+status: "current"
+summary: "Use bounded templates for experiment plans, regression cases, and reported limitations."
+created: "2026-08-02"
+updated: "2026-08-02"
+owner: "prompt-engineering"
+---
+
 # Prompt evaluation templates
 
 ## Experiment plan

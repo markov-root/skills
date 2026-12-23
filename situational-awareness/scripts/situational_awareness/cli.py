@@ -10,34 +10,18 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 
-from situational_awareness import __version__, config, core, fleet, handoff, registry
-
-
-def _build_reading(session, provider_name, policy_override=None):
-    if provider_name:
-        provider = registry.get(provider_name)
-        path = provider.locate(session)
-    else:
-        provider, path = registry.detect(session)
-    if provider is None or path is None:
-        return None, None, None
-    raw = provider.read(path)
-    # statusline detection is only valid for the live session — a different session
-    # may be running a different model with a different window.
-    env_sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
-    is_current = session in (None, "current") or (env_sid is not None and session == env_sid)
-    window, source = config.resolve_window(provider.name, raw, is_current=is_current)
-    sid = provider.resolve_session_id(session, path)
-    policy = config.resolve_context_policy(provider.name, policy_override)
-    return (
-        provider,
-        core.build_reading(provider.name, sid, raw, window, source, policy),
-        raw,
-    )
+from situational_awareness import (
+    __version__,
+    config,
+    context,
+    core,
+    fleet,
+    handoff,
+    registry,
+)
 
 
 def _human(r: core.Reading) -> str:
@@ -253,7 +237,7 @@ def main(argv: list[str] | None = None) -> int:
         return fleet.worst_exit(items)
 
     try:
-        _, reading, raw = _build_reading(args.session, args.provider, args.policy)
+        _, _, reading, raw = context.build_reading(args.session, args.provider, args.policy)
     except LookupError as e:
         if not args.quiet:
             print(f"situational-awareness: no usage data ({e})", file=sys.stderr)

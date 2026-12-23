@@ -14,7 +14,7 @@ import shutil
 import subprocess
 
 from situational_awareness import cache as cache_analysis
-from situational_awareness import config, core, registry
+from situational_awareness import context, core
 from situational_awareness.quota import analysis
 from situational_awareness.quota.models import QuotaReading
 
@@ -22,21 +22,6 @@ from situational_awareness.quota.models import QuotaReading
 _CTX_SEV = {"continue": 0, "wrap_up": 1, "handoff_now": 2}
 _QUOTA_SEV = {"continue": 0, "wind_down": 1, "wait_for_reset": 2}
 _EXIT_BY_SEV = {0: core.EXIT_CONTINUE, 1: core.EXIT_WRAP_UP, 2: core.EXIT_HANDOFF}
-
-
-def _context_reading():
-    provider, path = registry.detect("current")
-    if provider is None or path is None:
-        return None, None, None
-    raw = provider.read(path)
-    window, source = config.resolve_window(provider.name, raw, is_current=True)
-    sid = provider.resolve_session_id("current", path)
-    policy = config.resolve_context_policy(provider.name)
-    return (
-        core.build_reading(provider.name, sid, raw, window, source, policy),
-        provider,
-        path,
-    )
 
 
 def read_spend() -> dict | None:
@@ -140,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     try:
-        ctx, provider, session_path = _context_reading()
+        provider, session_path, ctx, _ = context.build_reading("current")
     except Exception:  # noqa: BLE001 — one axis failing must not sink the other
         ctx, provider, session_path = None, None, None
     try:

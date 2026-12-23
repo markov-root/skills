@@ -1,0 +1,12 @@
+{
+    "schema_version": 1,
+    "commands": {
+        "doc2md": {
+            "runner": "exec",
+            "path": "scripts/doc2md"
+        }
+    },
+    "feedback": {
+        "envelope": true
+    }
+}

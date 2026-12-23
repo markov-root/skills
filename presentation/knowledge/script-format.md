@@ -22,7 +22,7 @@ That is almost two out of every three.
   `[pause]`, HTML comments, block quotes, tables, lists or code. If you would not say it out loud,
   it does not go in this file. `[enforced: present script check; script bump refuses]`
   That includes `writing`'s `[[SOURCE NEEDED: …]]`: a missing source becomes an `UNVERIFIED`
-  ledger row (`present claims add <talk> --claim "…" --status UNVERIFIED`), anchored in
+  ledger row (`present claims add <talk> --claim "…" --status UNVERIFIED`), anchored in <!-- illustrative -->
   `annotations.yaml`; see `claims.md`. `[enforced: present script check (format_source_needed)]`
 - **No text before the first heading**, and no other heading levels.
 - A long script may be split into several `src/` files, listed in order under `sections:` in
@@ -57,13 +57,13 @@ Annotation TextQuoteSelector pattern:
   `prefix` or `suffix` (the words just before or after) rather than lengthening the quote.
 - **Resolution** tries an exact match first, then a match that ignores case, punctuation and line
   breaks. The result is `resolved`, `ambiguous` or `orphaned`.
-- **After a rewrite,** run `present script annotate`. Orphans come with a suggested new span.
+- **After a rewrite,** run `present script annotate`. Orphans come with a suggested new span. <!-- illustrative -->
   Accept a suggestion by editing `annotations.yaml` yourself; nothing is re-anchored
   automatically.
 
 ## What a version contains
 
-`present script bump` writes:
+`present script bump` writes: <!-- illustrative -->
 
 - `script.md`;
 - `annotations.yaml`;

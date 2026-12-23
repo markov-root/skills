@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0 — 2026-12-18
+
+- `prompt-lint`: the escape-hatch rule accepts typed abstentions and null-result contracts; the negative-only rule counts only imperative negatives; the output-contract rule accepts listed JSON keys and values (task 0021).
+- New adversarial external-verifier template in `techniques.md` (task 0022).
+
+## 0.3.0 — 2026-12-15
+
+- `prompt-lint` is split from the operator launcher (legacy path kept); the seven bundled validators share UTF-8 contract I/O; `assets/cli.json` declares `prompt-lint` and `agents-link`; smoke manifest and lanes (tasks: 0023, 0024).
+
+- Development only: the research-freshness domain schema moves from `dev/docs/research/freshness/schema-v1.json` to `v1/domain.schema.json` (version folder; hygiene rule N4). No artifact change.
+
 ## 0.2.1 — 2026-11-22
 
 - Route animation and video requests to `visuals`; the `animate` and `openrouter-video` skills are retired.

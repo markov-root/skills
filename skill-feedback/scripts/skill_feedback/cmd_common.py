@@ -119,16 +119,73 @@ def _batch_error(exc: FeedbackError) -> dict:
     return {"code": getattr(exc, "code", "error"), "message": str(exc)}
 
 
+#: Task 0077: a rejected batch names at most this many items on stderr, one per line.
+BATCH_ERROR_LINES = 20
+
+
+def _batch_summary(payload: dict, failed: list[dict]) -> str:
+    """One line saying what a batch did, so a dry run cannot read as a write (0079)."""
+    total = payload["count"]
+    unchanged = payload.get("unchanged", 0)
+    suffix = f", {unchanged} already recorded (unchanged)" if unchanged else ""
+    if payload.get("dry_run"):
+        valid = total - len(failed)
+        return f"dry-run: nothing written; {valid} of {total} item(s) valid{suffix}"
+    if failed and payload["written"] == 0 and not payload.get("read_back"):
+        return f"rejected: nothing written; {len(failed)} of {total} item(s) invalid"
+    line = f"written {payload['written']} of {total}{suffix}"
+    if failed:
+        line += f"; {len(failed)} item(s) failed"
+    return line
+
+
 def _emit_batch(payload: dict, *, as_json: bool, label: str) -> int:
-    """Print a batch result; a rejected batch exits 2 naming its invalid items."""
+    """Print a batch result; a rejected batch exits 2 naming its invalid items.
+
+    Human output ends with a summary line (``dry-run: nothing written`` or
+    ``written N of M``). Rejected items go to stderr one per line, capped at
+    ``BATCH_ERROR_LINES``. A batch whose writes failed read-back exits 1.
+    """
     import sys
 
     failed = [item for item in payload["items"] if not item["ok"]]
-    if failed and payload["written"] == 0:
-        named = ", ".join(
-            f"item {item['index']}: {item['error']['message']}" for item in failed
+    read_back = payload.get("read_back") or {}
+    if read_back.get("mismatches"):
+        print(
+            f"skill-feedback: {label} read-back failed: "
+            f"{read_back['mismatches']} item(s) not stored as reported; "
+            f"{payload['written']} confirmed",
+            file=sys.stderr,
         )
-        print(f"skill-feedback: {label} rejected, nothing written; {named}", file=sys.stderr)
+        for item in failed[:BATCH_ERROR_LINES]:
+            print(
+                f"  item {item['index']}: {item['error']['message']}", file=sys.stderr
+            )
+        payload["diagnostics"] = [
+            {
+                "code": "read_back_mismatch",
+                "severity": "error",
+                "message": f"item {item['index']}: {item['error']['message']}",
+                "item": item["index"],
+            }
+            for item in failed
+        ]
+    elif failed and payload["written"] == 0:
+        print(
+            f"skill-feedback: {label} rejected, nothing written; "
+            f"{len(failed)} invalid item(s):",
+            file=sys.stderr,
+        )
+        for item in failed[:BATCH_ERROR_LINES]:
+            print(
+                f"  item {item['index']}: {item['error']['message']}", file=sys.stderr
+            )
+        if len(failed) > BATCH_ERROR_LINES:
+            print(
+                f"  ... and {len(failed) - BATCH_ERROR_LINES} more "
+                "(--json lists every item)",
+                file=sys.stderr,
+            )
         payload["diagnostics"] = [
             {
                 "code": "batch_invalid",
@@ -142,8 +199,21 @@ def _emit_batch(payload: dict, *, as_json: bool, label: str) -> int:
         print(json.dumps(payload, indent=2))
     else:
         for item in payload["items"]:
-            state = "ok" if item["ok"] else f"error: {item['error']['message']}"
+            if not item["ok"]:
+                state = f"error: {item['error']['message']}"
+            elif payload.get("dry_run"):
+                state = "ok (dry-run, not written)"
+            elif item.get("action") == "unchanged":
+                state = "unchanged (already recorded)"
+            elif item.get("written"):
+                path = item.get("status_file") or item.get("file")
+                state = f"written -> {path}" if path else "written"
+            else:
+                state = "ok, not written"
             print(f"item {item['index']}: {item.get('id') or '-'} {state}")
+        print(_batch_summary(payload, failed))
+    if read_back.get("mismatches"):
+        return 1
     if failed:
         return 2 if payload["written"] == 0 else 1
     return 0
@@ -277,7 +347,9 @@ def _event_feature_resolver(events: list[dict]):
     """
     by_invocation: dict[str, str | None] = {}
     for event in events:
-        if event.get("event_type") == "invocation.started" and event.get("invocation_id"):
+        if event.get("event_type") == "invocation.started" and event.get(
+            "invocation_id"
+        ):
             by_invocation[event["invocation_id"]] = (event.get("payload") or {}).get(
                 "feature"
             )
@@ -354,7 +426,9 @@ def _has_event_selector(args: argparse.Namespace) -> bool:
     )
 
 
-def _project_fields(items: list[dict], fields: list[str] | None) -> tuple[list[dict], dict | None]:
+def _project_fields(
+    items: list[dict], fields: list[str] | None
+) -> tuple[list[dict], dict | None]:
     """Keep only the requested keys of each item (task 0049 ``--fields``).
 
     Returns the projected items and a ``{selected, unknown}`` report; a key no
@@ -370,6 +444,42 @@ def _project_fields(items: list[dict], fields: list[str] | None) -> tuple[list[d
     }
 
 
+# Task 0093 AC-2: the one --fields contract, published once by `explain --json`
+# (catalog key "conventions") and applied identically by every command that has it.
+FIELDS_CONTRACT = (
+    "--fields K[,K...] shapes JSON output only (without --json it is a usage error, "
+    "exit 2). It keeps the named keys of each record the command returns: every "
+    "entry of a list-shaped result (review: entries; review --closable: items), or "
+    "the one record of a single-record result (stats: the result object). The "
+    "response header is never projected away: list-shaped results keep their "
+    "summary keys, a single-record result keeps 'version', and the envelope keys "
+    "(ok, cli, envelope_version, command, exit_code, diagnostics, next) always stay. "
+    "A 'fields': {selected, unknown} report is added; 'unknown' lists requested keys "
+    "that no record carries (empty when there are no records) and those keys are "
+    "never emitted as null."
+)
+
+FIELDS_SINGLE_RECORD_HEADER = ("version",)
+
+
+def _require_json_for_fields(args: argparse.Namespace) -> None:
+    """--fields shapes JSON only; a text-mode --fields is refused, not ignored."""
+    if getattr(args, "fields", None) and not getattr(args, "json", False):
+        raise UsageError("--fields shapes JSON output; add --json")
+
+
+def _project_record(record: dict, fields: list[str] | None) -> dict:
+    """Apply --fields to a single-record result, keeping its header (task 0093)."""
+    if not fields:
+        return record
+    [projected], report = _project_fields([record], fields)
+    header = {
+        key: record[key]
+        for key in FIELDS_SINGLE_RECORD_HEADER
+        if key in record and key not in projected
+    }
+    return {**header, **projected, "fields": report}
+
+
 def _filter_summary(filters: dict) -> dict:
     return {key: value for key, value in filters.items() if value not in (None, [])}
-

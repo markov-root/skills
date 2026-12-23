@@ -1,3 +1,16 @@
+---
+schema_version: 2
+id: "prompt-engineering-rag-templates"
+uid: "knowledge-prompt-engineering-rag-templates"
+title: "RAG prompt templates"
+role: "knowledge"
+status: "current"
+summary: "Reuse templates for query construction, grounding, citation, and retrieval failure handling."
+created: "2026-08-02"
+updated: "2026-08-02"
+owner: "prompt-engineering"
+---
+
 # RAG prompt templates
 
 These are contracts to adapt, not magic wording.

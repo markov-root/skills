@@ -11,12 +11,8 @@ from __future__ import annotations
 
 import re
 
-CAPABILITY_KINDS = ("mcp", "cli", "tool", "plugin")
-CAPABILITY_PATTERN = re.compile(
-    r"^(?:(?:" + "|".join(CAPABILITY_KINDS) + r"):)?[a-z0-9][a-z0-9.-]{0,63}$"
-)
-# Mirrors features.FEATURE_NAME_PATTERN (kept import-free; a test pins the two together).
-FEATURE_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+# Task 0074: the feature (and capability) patterns have one owner, the model.
+from .model import FEATURE_NAME_PATTERN
 # MCP server names arrive with a launcher prefix when served through a proxy.
 _MCP_LAUNCHER_PREFIXES = ("mcpm_", "plugin_")
 
@@ -95,7 +91,7 @@ def rating_request(missing: dict[str, list[str]]) -> str:
     for capability, features in missing.items():
         # Only names `rate --features` accepts: a run target or a recorded
         # --feature is stored verbatim and may not be a feature name.
-        valid = [feature for feature in features if FEATURE_PATTERN.fullmatch(feature)]
+        valid = [feature for feature in features if FEATURE_NAME_PATTERN.fullmatch(feature)]
         feature_list = ",".join(valid) or "activation"
         lines.append(
             f"  skill-feedback rate {capability} --features {feature_list} "
@@ -104,5 +100,10 @@ def rating_request(missing: dict[str, list[str]]) -> str:
     lines.append(
         "Use --level unknown when the effect cannot be judged. Add friction/bug notes "
         "with --fix for anything that needs work."
+    )
+    # Task 0085: owner judgements are scarce; capture them under their own source.
+    lines.append(
+        "If the owner stated their own judgement of a capability this session, "
+        "record it with --source explicit_user (their words as --what-happened)."
     )
     return "\n".join(lines)

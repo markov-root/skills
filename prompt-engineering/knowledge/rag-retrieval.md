@@ -1,3 +1,16 @@
+---
+schema_version: 2
+id: "prompt-engineering-rag-retrieval"
+uid: "knowledge-prompt-engineering-rag-retrieval"
+title: "RAG and retrieval prompting"
+role: "knowledge"
+status: "current"
+summary: "Design retrieval and grounding prompts with traceable citations and explicit abstention."
+created: "2026-08-02"
+updated: "2026-08-02"
+owner: "prompt-engineering"
+---
+
 # RAG and retrieval prompting
 
 **Route:** `rag`. Use for query rewriting, decomposition, retrieval expansion,

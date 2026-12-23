@@ -59,7 +59,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("panels", help="list configured debate panels").set_defaults(func=cmd_panels)
     sub.add_parser(
-        "contract", help="print the inputs/outputs/result.json contract (agent onboarding)"
+        "contract",
+        help="print the inputs/outputs/result.json contract (agent onboarding)",
     ).set_defaults(func=cmd_contract)
 
     def _add_protocol(sp):
@@ -79,11 +80,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     m = sub.add_parser("materials", help="fetch + prep a project's research corpus (ADR-0009)")
     m.add_argument(
-        "action", choices=["fetch", "prep", "all"], help="fetch sources / prep abstracts / both"
+        "action",
+        choices=["fetch", "prep", "all"],
+        help="fetch sources / prep abstracts / both",
     )
     m.add_argument("target", help="a debate project dir")
     m.add_argument(
-        "--backend", default="claude_code", help="prep model backend (default claude_code, free)"
+        "--backend",
+        default="claude_code",
+        help="prep model backend (default claude_code: a remote call that uses your Claude "
+        "subscription; not free)",
     )
     m.add_argument("--model", help="prep model id (optional; backend default otherwise)")
     m.set_defaults(func=cmd_materials)
@@ -97,7 +103,9 @@ def build_parser() -> argparse.ArgumentParser:
         "snapshotted to runs/<name>/item.md. Pair with a fresh --run-name.",
     )
     r.add_argument(
-        "--run-name", dest="run_name", help="project run folder runs/<name>/ (default: panel)"
+        "--run-name",
+        dest="run_name",
+        help="project run folder runs/<name>/ (default: panel)",
     )
     r.add_argument(
         "--materials-mode",
@@ -158,7 +166,8 @@ def build_parser() -> argparse.ArgumentParser:
     rs.set_defaults(func=cmd_resume)
 
     ev = sub.add_parser(
-        "eval", help="protocol-validation harness: score per-profile predictions vs ground truth"
+        "eval",
+        help="protocol-validation harness: score per-profile predictions vs ground truth",
     )
     ev.add_argument("dataset", help="ground-truth dataset JSON (or 'builtin' for the demo set)")
     ev.add_argument(

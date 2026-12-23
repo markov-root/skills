@@ -57,6 +57,12 @@ when a later question depends on an earlier answer.
 - **Done-criteria:** observable, checkable outcomes.
 - **Audience / consumer:** who uses the result and how.
 - **Constraints:** stack, budget, deadline, compliance, non-negotiables.
+- **Process stage:** what has already happened and which actions are still
+  feasible before the decision. Example: the final pick is due today, so
+  interviews and work tests are no longer options.
+- **Allocation priorities** (selection or allocation tasks): coverage versus
+  redundancy, and what may go unstaffed. Example: two people on the riskiest
+  stream, one stream deliberately left without a dedicated seat.
 - **Assumption log:** every default you chose _instead of_ asking (see below).
 
 ## The assumption log
@@ -69,6 +75,8 @@ assumption. Format each as: _assumption → why chosen → what would falsify it
   Falsified if: the user wanted a multi-file spec set.
 - Target = OpenCode + Claude Code only. (default: current harnesses in use.)
   Falsified if: Codex parity is required.
+- Allocation = one pick per proposed workstream. (default: mirrors the proposal.)
+  Falsified if: the user wants redundancy on one stream or a stream left open.
 ```
 
 The log is the contract for [`reverification.md`](reverification.md): a

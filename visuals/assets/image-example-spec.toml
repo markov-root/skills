@@ -1,0 +1,27 @@
+version = 1
+profile = "identity"
+
+[brief]
+use = "A reusable visual direction for editorial illustrations"
+prompt = "A calm figure reading beside a large window at blue hour"
+
+[visual]
+treatment = "modern ink and gouache illustration"
+composition = "asymmetric frame with generous negative space on the right"
+lighting = "cool ambient dusk with one warm practical lamp"
+
+[identity]
+intent = "quiet, intelligent, contemporary"
+palette = ["ink=deep navy", "paper=warm ivory", "signal=coral"]
+shape_language = "broad geometric masses with one fine organic accent"
+line_quality = "crisp outer silhouette with sparse engraved interior detail"
+texture = "subtle paper grain"
+avoid = ["generic gradients", "busy decoration"]
+
+[constraints]
+required = ["one clear focal group"]
+avoid = ["text", "logo", "watermark"]
+
+[[references]]
+path = "reference-board.png"
+role = "style"

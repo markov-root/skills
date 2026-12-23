@@ -377,7 +377,7 @@ def _cmd_contract(args: argparse.Namespace) -> int:
     contract = {
         "result_schema_version": 1,
         "frontmatter_schema_version": 1,
-        "commands": ["convert", "plan", "show", "doctor", "contract", "version"],
+        "commands": ["convert", "plan", "batch", "show", "doctor", "contract", "version"],
         "exit_codes": {"0": "usable", "1": "failed", "2": "paused", "3": "invalid"},
     }
     sys.stdout.write(json.dumps(contract, indent=2) + "\n")

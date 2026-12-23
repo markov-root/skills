@@ -66,7 +66,7 @@ def plan_scaffold_style(config_resolved, kind: str, slug: str, force: bool, styl
         raise scaffold.ScaffoldRefused(
             f"unknown kind {kind!r}; one of: {', '.join(scaffold.KINDS)}", exit_code=2
         )
-    parts = scaffold._check_slug(slug)
+    parts = scaffold.check_slug(slug)
     declared = config_resolved.styles
     if style not in declared:
         names = ", ".join(sorted(declared)) or "none"
@@ -114,7 +114,7 @@ def plan_scaffold_style(config_resolved, kind: str, slug: str, force: bool, styl
         if wiring.canvas else scaffold.select_profile(kind, config_resolved)
     )
     brief = (
-        scaffold._template("BRIEF.md.tmpl")
+        scaffold.template("brief.md.tmpl")
         .replace("{{SLUG}}", slug)
         .replace("{{PROFILE}}", profile.name)
         .replace("{{BASIS}}", profile.basis)
@@ -128,7 +128,7 @@ def plan_scaffold_style(config_resolved, kind: str, slug: str, force: bool, styl
     content = (
         (visual_dir / scaffold.BRIEF_NAME, brief),
         (source_dir / scaffold.MASTER_NAME, _master(slug, wiring, root, source_dir)),
-        (source_dir / scaffold.MANIFEST_NAME, scaffold._template("frames.txt.tmpl")),
+        (source_dir / scaffold.MANIFEST_NAME, scaffold.template("frames.txt.tmpl")),
     )
     writes, skipped = [], []
     for path, text in content:

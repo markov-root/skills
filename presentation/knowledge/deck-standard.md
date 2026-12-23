@@ -5,7 +5,7 @@ and used identically in every deck. Similar items look the same everywhere.
 
 ## Built, never hand-edited
 
-- A deck is built: `present deck build` turns `src/slides.yaml` and its pinned inputs into a new
+- A deck is built: `present deck build` turns `src/slides.yaml` and its pinned inputs into a new <!-- illustrative -->
   version. Change the inputs, then build again. Never edit a built file by hand.
   `[enforced: present validate — receipts]`
 - **Builds are duplicated slides, not animations,** so they survive every viewer and PDF. Each

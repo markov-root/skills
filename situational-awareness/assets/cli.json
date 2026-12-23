@@ -17,5 +17,15 @@
       "runner": "exec",
       "path": "scripts/cache-check"
     }
+  },
+  "entry_points": {
+    "statusline-capture": {
+      "kind": "hook",
+      "runner": "exec",
+      "path": "scripts/statusline-capture"
+    }
+  },
+  "feedback": {
+    "envelope": false
   }
 }

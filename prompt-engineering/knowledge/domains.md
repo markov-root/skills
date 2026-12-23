@@ -1,3 +1,16 @@
+---
+schema_version: 2
+id: "prompt-engineering-domains"
+uid: "knowledge-prompt-engineering-domains"
+title: "Domain reference contract"
+role: "knowledge"
+status: "current"
+summary: "Explain the route registry, focused-module contract, and evidence obligations for route changes."
+created: "2026-08-02"
+updated: "2026-12-15"
+owner: "prompt-engineering"
+---
+
 # Domain reference contract
 
 This directory holds focused guidance for LLM-text task classes that materially change the shared
@@ -14,4 +27,4 @@ Each domain module must:
 - name neighboring capability skills when execution belongs elsewhere.
 
 Adding a module is incomplete until its path appears in `routes.json`, routing fixtures cover the
-new route and its neighbors, and `check-router.py` passes.
+new route and its neighbors, and the router parity check passes.

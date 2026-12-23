@@ -1,3 +1,16 @@
+---
+schema_version: 2
+id: "prompt-engineering-prompt-evaluation"
+uid: "knowledge-prompt-engineering-prompt-evaluation"
+title: "Prompt evaluation, experimentation, and regression"
+role: "knowledge"
+status: "current"
+summary: "Compare prompt variants and build small evaluation sets with held-out regression checks."
+created: "2026-08-02"
+updated: "2026-08-02"
+owner: "prompt-engineering"
+---
+
 # Prompt evaluation, experimentation, and regression
 
 **Route:** `prompt_evaluation`. Use when designing prompt test sets, A/B

@@ -1,7 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://home.lab/schemas/skill-feedback/event-v2.json",
+  "$id": "https://github.com/markov-root/skills/schemas/skill-feedback/event-v2.json",
   "title": "Skill Feedback Event v2",
+  "description": "The append-only ledger event, version 2. Task 0074: the schema mirrors the CLI's own validator, so every event the CLI writes validates here. Objects are open: a reader ignores a key it does not know, so a newer writer's extra field never breaks an older reader. Only the backend object, observation links and the pilot.authorized payload, which the CLI checks as exact sets, reject extra keys. The required fields are those every event carries; payload rules apply per event_type.",
   "type": "object",
   "required": [
     "schema_version",
@@ -9,11 +10,8 @@
     "event_type",
     "occurred_at",
     "skill",
-    "invocation_id",
-    "session",
     "actor",
     "source",
-    "task",
     "tags",
     "privacy",
     "payload"
@@ -23,15 +21,25 @@
       "const": 2
     },
     "event_id": {
+      "description": "Unique per ledger. The CLI writes evt-<timestamp>-<hex>; readers accept any non-empty id, as the validator does (task 0074).",
       "type": "string",
-      "pattern": "^evt-[A-Za-z0-9-]+$"
+      "minLength": 1
     },
     "event_type": {
       "enum": [
         "invocation.started",
         "invocation.finished",
         "observation.recorded",
-        "disposition.changed"
+        "observation.tombstoned",
+        "disposition.changed",
+        "verification.recorded",
+        "preservation.declared",
+        "privacy.review.acknowledged",
+        "activation.receipt",
+        "activation.closeout",
+        "decision.logged",
+        "decision.outcome",
+        "pilot.authorized"
       ]
     },
     "occurred_at": {
@@ -40,46 +48,75 @@
     },
     "skill": {
       "type": "object",
-      "required": ["name", "version"],
+      "required": [
+        "name",
+        "version"
+      ],
       "properties": {
         "name": {
           "type": "string",
           "minLength": 1
         },
         "version": {
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         }
-      },
-      "additionalProperties": false
+      }
     },
     "invocation_id": {
-      "type": ["string", "null"]
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "session": {
-      "type": "object",
-      "required": ["id", "harness"],
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "id",
+        "harness"
+      ],
       "properties": {
         "id": {
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "harness": {
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         }
-      },
-      "additionalProperties": false
+      }
     },
     "actor": {
       "type": "object",
-      "required": ["type", "id"],
+      "required": [
+        "type",
+        "id"
+      ],
       "properties": {
         "type": {
-          "enum": ["agent", "user", "automation", "system"]
+          "enum": [
+            "agent",
+            "user",
+            "automation",
+            "system"
+          ]
         },
         "id": {
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         }
-      },
-      "additionalProperties": false
+      }
     },
     "source": {
       "enum": [
@@ -93,17 +130,29 @@
     },
     "origin": {
       "description": "Where the event came from (task 0037). Optional so historic events without the field remain valid; consumers read a missing origin as unknown.",
-      "enum": ["interactive", "test", "scheduled", "automation"]
+      "enum": [
+        "interactive",
+        "test",
+        "scheduled",
+        "automation"
+      ]
     },
     "task": {
-      "type": "object",
-      "required": ["class"],
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "class"
+      ],
       "properties": {
         "class": {
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         }
-      },
-      "additionalProperties": false
+      }
     },
     "tags": {
       "type": "array",
@@ -115,7 +164,10 @@
     },
     "privacy": {
       "type": "object",
-      "required": ["content_included", "redacted"],
+      "required": [
+        "content_included",
+        "redacted"
+      ],
       "properties": {
         "content_included": {
           "const": false
@@ -123,8 +175,7 @@
         "redacted": {
           "type": "boolean"
         }
-      },
-      "additionalProperties": false
+      }
     },
     "payload": {
       "type": "object"
@@ -138,7 +189,9 @@
             "const": "invocation.started"
           }
         },
-        "required": ["event_type"]
+        "required": [
+          "event_type"
+        ]
       },
       "then": {
         "properties": {
@@ -159,7 +212,9 @@
             "const": "invocation.finished"
           }
         },
-        "required": ["event_type"]
+        "required": [
+          "event_type"
+        ]
       },
       "then": {
         "properties": {
@@ -180,7 +235,9 @@
             "const": "observation.recorded"
           }
         },
-        "required": ["event_type"]
+        "required": [
+          "event_type"
+        ]
       },
       "then": {
         "properties": {
@@ -197,7 +254,9 @@
             "const": "disposition.changed"
           }
         },
-        "required": ["event_type"]
+        "required": [
+          "event_type"
+        ]
       },
       "then": {
         "properties": {
@@ -206,15 +265,204 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "observation.tombstoned"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/observationTombstoned"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "verification.recorded"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/verificationRecorded"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "preservation.declared"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/preservationDeclared"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "privacy.review.acknowledged"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/privacyReviewAcknowledged"
+          },
+          "actor": {
+            "properties": {
+              "type": {
+                "const": "user"
+              }
+            }
+          },
+          "source": {
+            "const": "explicit_user"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "activation.receipt"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/activationReceipt"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "activation.closeout"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/activationCloseout"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "decision.logged"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/decisionLogged"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "decision.outcome"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/decisionOutcome"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "pilot.authorized"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/pilotAuthorized"
+          }
+        }
+      }
     }
   ],
   "$defs": {
     "nullableString": {
-      "type": ["string", "null"]
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "backend": {
       "type": "object",
-      "required": ["router", "provider", "model", "effort"],
+      "required": [
+        "router",
+        "provider",
+        "model",
+        "effort"
+      ],
       "properties": {
         "router": {
           "$ref": "#/$defs/nullableString"
@@ -240,7 +488,10 @@
     },
     "invocationStarted": {
       "type": "object",
-      "required": ["feature", "backend"],
+      "required": [
+        "feature",
+        "backend"
+      ],
       "properties": {
         "feature": {
           "$ref": "#/$defs/nullableString"
@@ -248,20 +499,34 @@
         "backend": {
           "$ref": "#/$defs/backend"
         }
-      },
-      "additionalProperties": false
+      }
     },
     "invocationFinished": {
       "type": "object",
-      "required": ["outcome", "backend", "metrics", "evidence"],
+      "required": [
+        "outcome",
+        "backend",
+        "metrics",
+        "evidence"
+      ],
       "properties": {
         "envelope": {
           "description": "Task 0064: codes-only summary of the last JSON envelope on stdout, recorded by run for a capability whose assets/cli.json declares feedback.envelope.",
           "type": "object",
-          "required": ["found", "capture_truncated"],
+          "required": [
+            "found",
+            "capture_truncated"
+          ],
           "properties": {
-            "found": { "type": "boolean" },
-            "ok": { "type": ["boolean", "null"] },
+            "found": {
+              "type": "boolean"
+            },
+            "ok": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "diagnostic_codes": {
               "type": "array",
               "maxItems": 32,
@@ -270,14 +535,39 @@
                 "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,63}$"
               }
             },
-            "codes_dropped": { "type": "integer", "minimum": 0 },
-            "complete": { "type": ["boolean", "null"] },
-            "capture_truncated": { "type": "boolean" }
-          },
-          "additionalProperties": false
+            "codes_dropped": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "complete": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "capture_truncated": {
+              "type": "boolean"
+            }
+          }
         },
         "outcome": {
-          "enum": ["success", "partial", "failure", "abandoned", "unknown"]
+          "enum": [
+            "success",
+            "partial",
+            "failure",
+            "abandoned",
+            "unknown"
+          ]
+        },
+        "exit_code": {
+          "description": "Task 0081: the target's exit status as run saw it (126/127 when it could not be executed); a negative value is the signal that terminated it. Optional: events written before task 0081 omit it.",
+          "type": "integer",
+          "minimum": -128,
+          "maximum": 255
+        },
+        "control_state": {
+          "description": "Task 0081: true when exit_code is one the adapter declared with --control-exit-code; the outcome is then success and the call is not a failure. Optional.",
+          "type": "boolean"
         },
         "backend": {
           "$ref": "#/$defs/backend"
@@ -293,33 +583,46 @@
           ],
           "properties": {
             "duration_ms": {
-              "type": ["integer", "null"],
+              "type": [
+                "integer",
+                "null"
+              ],
               "minimum": 0
             },
             "cost_usd": {
-              "type": ["number", "null"],
+              "type": [
+                "number",
+                "null"
+              ],
               "minimum": 0
             },
             "input_tokens": {
-              "type": ["integer", "null"],
+              "type": [
+                "integer",
+                "null"
+              ],
               "minimum": 0
             },
             "output_tokens": {
-              "type": ["integer", "null"],
+              "type": [
+                "integer",
+                "null"
+              ],
               "minimum": 0
             },
             "retries": {
-              "type": ["integer", "null"],
+              "type": [
+                "integer",
+                "null"
+              ],
               "minimum": 0
             }
-          },
-          "additionalProperties": false
+          }
         },
         "evidence": {
           "$ref": "#/$defs/evidence"
         }
-      },
-      "additionalProperties": false
+      }
     },
     "observationRecorded": {
       "type": "object",
@@ -340,19 +643,42 @@
           "minLength": 1
         },
         "kind": {
-          "enum": ["wish", "friction", "bug", "praise", "idea"]
+          "enum": [
+            "wish",
+            "friction",
+            "bug",
+            "praise",
+            "idea",
+            "preserve",
+            "rating"
+          ]
         },
         "signal": {
-          "enum": ["positive", "negative", "mixed"]
+          "enum": [
+            "positive",
+            "negative",
+            "mixed"
+          ]
         },
         "feature": {
           "$ref": "#/$defs/nullableString"
         },
         "impact": {
-          "enum": ["low", "medium", "high", "unknown"]
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "unknown"
+          ]
         },
         "outcome": {
-          "enum": ["success", "partial", "failure", "abandoned", "unknown"]
+          "enum": [
+            "success",
+            "partial",
+            "failure",
+            "abandoned",
+            "unknown"
+          ]
         },
         "evidence": {
           "$ref": "#/$defs/evidence"
@@ -366,14 +692,31 @@
           "minLength": 1
         },
         "delivery": {
-          "enum": ["source", "pending"]
+          "enum": [
+            "source",
+            "pending"
+          ]
+        },
+        "links": {
+          "type": "object",
+          "properties": {
+            "upstream": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
         }
-      },
-      "additionalProperties": false
+      }
     },
     "dispositionChanged": {
       "type": "object",
-      "required": ["feedback_id", "status", "rationale_sha256", "links"],
+      "required": [
+        "feedback_id",
+        "status",
+        "rationale_sha256",
+        "links"
+      ],
       "properties": {
         "feedback_id": {
           "type": "string",
@@ -385,6 +728,7 @@
             "observed",
             "preserve",
             "planned",
+            "fix_candidate",
             "resolved",
             "declined",
             "duplicate"
@@ -411,13 +755,324 @@
             },
             "duplicate_of": {
               "type": "string"
+            },
+            "receipt": {
+              "type": "string"
+            },
+            "upstream": {
+              "type": "string"
             }
-          },
-          "additionalProperties": false
+          }
+        }
+      }
+    },
+    "observationTombstoned": {
+      "type": "object",
+      "required": [
+        "corpus_version",
+        "feedback_id",
+        "prior_event_id",
+        "prior_note_sha256"
+      ],
+      "properties": {
+        "feedback_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prior_event_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "verificationRecorded": {
+      "type": "object",
+      "required": [
+        "acceptance_criterion",
+        "artifact_id",
+        "change_id",
+        "check_identity",
+        "feedback_id",
+        "observed_at",
+        "observed_result",
+        "oracle",
+        "purpose",
+        "receipt_id",
+        "verification_state",
+        "verifier_source"
+      ],
+      "properties": {
+        "purpose": {
+          "enum": [
+            "resolution",
+            "preservation",
+            "recurrence"
+          ]
+        },
+        "observed_result": {
+          "enum": [
+            "pass",
+            "fail",
+            "unavailable",
+            "stale"
+          ]
+        },
+        "verification_state": {
+          "enum": [
+            "verified",
+            "unverified"
+          ]
+        }
+      }
+    },
+    "preservationDeclared": {
+      "type": "object",
+      "required": [
+        "feedback_id",
+        "test"
+      ]
+    },
+    "privacyReviewAcknowledged": {
+      "description": "A writer emits exactly the required fields; a reader accepts an extra key a newer writer added (task 0074).",
+      "type": "object",
+      "required": [
+        "capability_audience",
+        "capability_expires_at",
+        "capability_issuer",
+        "capability_nonce",
+        "entry_sha256",
+        "feedback_id",
+        "findings_sha256",
+        "scanner_version"
+      ],
+      "properties": {
+        "entry_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "findings_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "scanner_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "capability_nonce": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$"
+        },
+        "capability_issuer": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$"
+        },
+        "capability_audience": {
+          "const": "privacy-review"
+        }
+      }
+    },
+    "activationReceipt": {
+      "type": "object",
+      "required": [
+        "capture_mechanism",
+        "decision_episode_id",
+        "receipt_id"
+      ],
+      "properties": {
+        "capture_mechanism": {
+          "enum": [
+            "automatic",
+            "manual-start",
+            "note-only",
+            "unknown"
+          ]
+        }
+      }
+    },
+    "activationCloseout": {
+      "type": "object",
+      "required": [
+        "closeout",
+        "feedback_id",
+        "receipt_id"
+      ],
+      "properties": {
+        "closeout": {
+          "enum": [
+            "feedback_id",
+            "no_noteworthy_feedback",
+            "aborted",
+            "unable_to_report"
+          ]
+        }
+      }
+    },
+    "decisionLogged": {
+      "type": "object",
+      "required": [
+        "assignment_mechanism",
+        "backend",
+        "candidate_actions",
+        "chosen_action",
+        "chosen_action_probability",
+        "decision_episode_id",
+        "decision_id",
+        "difficulty_proxy",
+        "eligibility_mask",
+        "logging_policy",
+        "task_stratum"
+      ],
+      "properties": {
+        "candidate_actions": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "eligibility_mask": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        },
+        "logging_policy": {
+          "type": "object",
+          "required": [
+            "id",
+            "version"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "version": {
+              "type": "integer"
+            }
+          }
+        },
+        "assignment_mechanism": {
+          "enum": [
+            "deterministic",
+            "randomized",
+            "interleaved",
+            "shadow",
+            "unknown"
+          ]
+        },
+        "chosen_action_probability": {
+          "anyOf": [
+            {
+              "const": "unknown"
+            },
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          ]
+        }
+      }
+    },
+    "decisionOutcome": {
+      "type": "object",
+      "required": [
+        "decision_id",
+        "oracle",
+        "outcome"
+      ],
+      "properties": {
+        "outcome": {
+          "enum": [
+            "success",
+            "partial",
+            "failure",
+            "abandoned",
+            "unknown"
+          ]
+        },
+        "oracle": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cost": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    },
+    "pilotAuthorized": {
+      "type": "object",
+      "required": [
+        "analysis_plan",
+        "assignment_mechanism",
+        "budget",
+        "exclusions",
+        "kill_switch",
+        "monitoring_cadence",
+        "owner",
+        "pilot_id",
+        "population",
+        "rollback",
+        "stop_criteria"
+      ],
+      "properties": {
+        "pilot_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "population": {
+          "type": "object"
+        },
+        "exclusions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "assignment_mechanism": {
+          "enum": [
+            "deterministic",
+            "randomized",
+            "interleaved",
+            "shadow",
+            "unknown"
+          ]
+        },
+        "budget": {
+          "type": "object"
+        },
+        "monitoring_cadence": {
+          "type": "object"
+        },
+        "stop_criteria": {
+          "type": "object"
+        },
+        "owner": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kill_switch": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rollback": {
+          "type": "string",
+          "minLength": 1
+        },
+        "analysis_plan": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "additionalProperties": false
     }
-  },
-  "additionalProperties": false
+  }
 }

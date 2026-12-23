@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 from .model import (
     QUALITATIVE_PRIVACY_SCANNER_VERSION,
+    STATUSES,
     _body_sha256,
     _canonical_json,
     _default_status,
@@ -132,10 +133,14 @@ def _build_censoring(
 
 
 def _latest_dispositions(events: list[dict]) -> dict[str, dict]:
+    # Task 0073: filter before the (stable) sort; same result, without parsing the
+    # timestamp of every invocation event.
+    changes = [
+        event for event in events if event["event_type"] == "disposition.changed"
+    ]
     dispositions: dict[str, dict] = {}
-    for event in sorted(events, key=lambda item: _timestamp(item["occurred_at"])):
-        if event["event_type"] == "disposition.changed":
-            dispositions[event["payload"]["feedback_id"]] = event
+    for event in sorted(changes, key=lambda item: _timestamp(item["occurred_at"])):
+        dispositions[event["payload"]["feedback_id"]] = event
     return dispositions
 
 
@@ -315,6 +320,18 @@ def _reconcile_entries(
             _add_diagnostic(conflicts, diagnostic)
 
         item = dict(entry)
+        status = disposition.status if disposition is not None else _default_status(origin.kind)
+        if any(
+            diagnostic["type"] == "status_integrity_conflict" and diagnostic["field"] == "status"
+            for diagnostic in item_conflicts
+        ):
+            sidecar_status = projection.get("status")
+            # Never render an arbitrary sidecar value, rationale, or path.
+            item["_status_conflict"] = {
+                "sidecar_status": sidecar_status if sidecar_status in STATUSES else None,
+                "ledger_status": disposition.status if disposition is not None else None,
+                "effective_status": status,
+            }
         item.update(
             {
                 "kind": origin.kind,
@@ -327,14 +344,19 @@ def _reconcile_entries(
                 "invocation_id": origin.invocation_id,
                 "session": origin.session,
                 "tags": list(origin.tags),
-                "status": disposition.status
-                if disposition is not None
-                else _default_status(origin.kind),
+                "status": status,
                 "resolution": None,
-                # Links come from the ledger disposition, never the editable sidecar.
-                "links": json.loads(disposition.links_json)
-                if disposition is not None
-                else {},
+                # Links come from the ledger, never the editable sidecar: the
+                # observation's record-time links (task 0092), then the latest
+                # disposition's, which win on a shared key.
+                "links": {
+                    **json.loads(origin.links_json),
+                    **(
+                        json.loads(disposition.links_json)
+                        if disposition is not None
+                        else {}
+                    ),
+                },
                 "updated": None,
                 "privacy_reviewed": review_valid,
                 "privacy_review": None,

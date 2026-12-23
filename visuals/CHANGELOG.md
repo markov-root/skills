@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.0 — 2026-12-18
+
+- `visuals image` now owns raster generation (generate, edit, variant, grid, codex route, transparent cutout) with lineage manifests; the image-generation skill is folded in and retired (ADR 0010, task 0034).
+- Fail-closed outputs: a provider run adopts only its own invocation-scoped PNG, never the newest file in shared Codex state; provider calls have a bounded timeout and detached stdin.
+- Fix: edits with reference images pass the prompt after `--`, because codex's `--image` takes several values and swallowed it (found by the live acceptance run).
+- Hygiene: `assets/cli.json`, smoke manifest and lanes; shared capabilities split; SKILL.md is a router (tasks 0033, 0037).
+
 ## 0.10.2 — 2026-11-22
 
 - State that animation and video are planned, not built, now that the `animate` and `openrouter-video` skills are retired into visuals. (task: 0031)

@@ -2,6 +2,16 @@
 
 This changelog records changes to the installable `document-to-markdown` Agent Skill artifact.
 
+## 0.4.1 — 2026-12-17
+
+- The description no longer advertises PPTX, spreadsheets or scanned (OCR) documents, which have no adapter yet; EPUB is marked as needing pandoc.
+
+## 0.4.0 — 2026-12-17
+
+- `doc2md contract` lists every command including `batch`; `assets/cli.json` declares the CLI; SKILL.md, contract and routing references now describe only built behaviour (profiles, fetch policy, PATH); hygiene Stage A and B (tasks 0041, 0042).
+
+- Development only: the v1 compatibility fixture drops its redundant `-v1` suffix (`tests/fixtures/contracts/v1/compat/conversion-result.json`; hygiene rule N4). No artifact change.
+
 ## 0.3.0 — 2026-08-11
 
 - PDF preflight (Task 0024): detect encryption (refused, not crashed), page count, and text-layer

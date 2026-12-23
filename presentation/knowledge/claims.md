@@ -43,10 +43,11 @@ ordinary prose; a script carries no marker of any kind. Record the gap as an `UN
 anchor it, or keep it as an annotation:
 
 ```sh
+# <!-- illustrative -->
 present claims add <talk> --claim "the claim, in its spoken words" --status UNVERIFIED [--notes "what is needed"]
 ```
 
-Then anchor the new ID in `src/annotations.yaml` and delete the marker. `present script check`
+Then anchor the new ID in `src/annotations.yaml` and delete the marker. `present script check` <!-- illustrative -->
 refuses a `[[SOURCE NEEDED` marker (`format_source_needed`) and names this command. The claims
 check reports the open row as a high concern until it is verified. `[enforced: present script check]`
 
@@ -54,12 +55,12 @@ check reports the open row as a high concern until it is verified. `[enforced: p
 
 Both commands take `--dry-run` and never touch a byte outside the rows they add or replace.
 
-- **`present claims add <talk> --claim "…" --ref <ref> --status <S> [--notes …]`** appends one row
+- **`present claims add <talk> --claim "…" --ref <ref> --status <S> [--notes …]`** appends one row <!-- illustrative -->
   with the next ID. `--ref` is a typed reference (`literature:`/`dataset:`, aliases accepted and
   written canonically) or an `http(s)` URL; a typed reference must resolve through the neighbour
   CLI, and an unresolved one refuses the write. `--ref` may be omitted only for `UNVERIFIED`.
   A claim already in the ledger is reported, never duplicated.
-- **`present claims import --file rows.csv [--start N]`** ingests a fact-check `rows.csv`.
+- **`present claims import --file rows.csv [--start N]`** ingests a fact-check `rows.csv`. <!-- illustrative -->
   Columns: `step, band, claim, figure, publisher, title, date, url, research_ref, quote, locator,
   status, note`; optional `id` (update that row) and `correction` (why it changed). A row matches an
   existing one by `id`, else by its claim text; otherwise it gets a new ID (above the highest in
@@ -74,7 +75,7 @@ Both commands take `--dry-run` and never touch a byte outside the rows they add 
   `present:corrections:begin`/`end` markers in `claims.md`. Never edit that section or the YAML by
   hand; a hand-written "do not repeat" list sits outside the markers. `[enforced: present claims
   import]`
-- **`present sources list|check|unused [<talk>]`** reads `research/sources.yaml` against the
+- **`present sources list`, `present sources check`, and `present sources unused`** reads `research/sources.yaml` against the <!-- illustrative -->
   `sources:` of each declarative deck. `unused`: register entries no footer cites. `check`: footer
   sources missing from the register, label collisions that drop a link (two different pages under
   one `short`, in the register or on one slide), `--max-per-slide N` crowded footers, and with
@@ -94,7 +95,7 @@ The older aliases are accepted as input and never emitted:
 | `literature:<ref>[@vN]` | a corpus record, e.g. `literature:deepmind/frontier-safety@v1` | `research:<ref>[@<version>]`, `lit:` | `research cite` |
 | `dataset:<id>[@<release>][.<table>][#<key>]` | a dataset release, table or row, e.g. `dataset:chips@20261110T000000Z-bbbb.by_lab#Alpha` | `data:`, and the old `/<table>` separator | `research dataset releases/get`, or a standalone `datasets` binary |
 
-- **Draft without a version; pin before you approve.** `present claims pin` lists the exact
+- **Draft without a version; pin before you approve.** `present claims pin` lists the exact <!-- illustrative -->
   version each unpinned reference resolves to. Add `--apply` to write them into the ledger. It
   rewrites only the reference text and leaves every other byte alone. `[enforced: present claims
   pin — dry run unless --apply]`
@@ -104,7 +105,7 @@ The older aliases are accepted as input and never emitted:
   serves the recency rule.
 - **A missing CLI is reported, never passed.** The check still runs and reports
   `capability_unavailable` once per missing CLI, naming how many references went unchecked.
-  Neither CLI is consulted for a ledger that holds no references of its type. `present doctor`
+  Neither CLI is consulted for a ledger that holds no references of its type. `present doctor` <!-- illustrative -->
   shows where each CLI was found. Set `PRESENT_RESEARCH_CLI` or `PRESENT_DATASETS_CLI` to point
   at one explicitly, or to an empty value to switch it off.
 - **Deck data uses the same references.** In `slides.yaml`, `"dataset:<id>[@<release>].<table>"`
@@ -119,7 +120,7 @@ The older aliases are accepted as input and never emitted:
 
 ## The check is advisory
 
-`present claims check` detects numbers, quotations and names in the spoken text and matches them
+`present claims check` detects numbers, quotations and names in the spoken text and matches them <!-- illustrative -->
 to `claim` anchors:
 
 | Tier | Concern |

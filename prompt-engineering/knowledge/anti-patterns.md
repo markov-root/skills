@@ -1,3 +1,16 @@
+---
+schema_version: 2
+id: "prompt-engineering-anti-patterns"
+uid: "knowledge-prompt-engineering-anti-patterns"
+title: "Anti-patterns & debunked myths"
+role: "knowledge"
+status: "current"
+summary: "Recognize common prompt myths and replace them with evidence-backed alternatives."
+created: "2026-08-02"
+updated: "2026-08-02"
+owner: "prompt-engineering"
+---
+
 # Anti-patterns & debunked myths
 
 Two lists: timeless mistakes (from provider guidance) and myths that **fail under controlled 2025-2026
@@ -16,7 +29,8 @@ evaluation** ([source register](../references/SOURCES.md)). Verdicts: **DEBUNKED
   selectively (see `model-era.md`).
 - **"Ask the model to critique/verify itself"** — **DEBUNKED as a reliable verifier.** Self-critique can
   _collapse_ performance on reasoning/planning tasks; a sound external verifier helps far more (Stechly
-  2025). Use self-review only for rubric-guided polish, not correctness gating.
+  2025). Use self-review only for rubric-guided polish, not correctness gating. For a correctness
+  gate, use the adversarial external verifier template in `techniques.md`.
 - **"Few-shot always beats zero-shot"** — **CONTESTED.** No shot count/selection dominates; too many
   examples can _over-prompt_ and reduce accuracy (Few-shot Dilemma 2025; Santana 2025). Start
   zero-shot, add examples only where an eval shows benefit.

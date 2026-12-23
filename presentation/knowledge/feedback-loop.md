@@ -6,10 +6,13 @@ ships it as a versioned change, and later talks pick it up through their normal 
 session never edits another layer's knowledge, components or tokens directly.
 
 ```sh
-present lesson new <talk> --title "…" --target <owner> --proof explicit_user|deterministic|agent \
+# <!-- illustrative -->
+present lesson new <talk> --title "…" --target <owner> --proof deterministic \
   --evidence <path> --observation "…" --generalisation "…" --boundary "…"
+# <!-- illustrative -->
 present lesson route <talk>/<NNNN>          # skill owners: files a skill-feedback note
-present lesson list [<talk>|--all] [--open] # `present talk status` shows the open count
+# <!-- illustrative -->
+present lesson list <talk> --open # `present talk status` shows the open count
 ```
 
 `[enforced: present lesson new — unknown owner, missing evidence; present lesson route — routes
@@ -35,7 +38,7 @@ repository-relative; the transport rejects home paths and private data.
 | `presentation` | the standard: protocol, artifact contract, script format, claims, generic deck rules | `presentation` knowledge | a skill release |
 | `components` | how a component draws, or a new generic component | `presentation` component library | a `COMPONENTS_VERSION` bump, gallery diff |
 | `tokens` | a brand value: colour, font, size, logo | consumer `_shared/brand/tokens.json` | a token version bump |
-| `library` | a recurring slide or visual | consumer `library/` | `present library promote` |
+| `library` | a recurring slide or visual | consumer `library/` | `present library promote` | <!-- illustrative -->
 | `visuals` | graphic craft: encoding, annotation, composition | `visuals` knowledge | a visuals release |
 | `writing-voice` | the speaker's voice, register, tone, wording habits | `writing` presentation-voice (private) | a writing release |
 | `writing` | prose craft in general, or the re-voice check | `writing` knowledge or scripts | a writing release |
@@ -57,7 +60,7 @@ A misrouted note is re-filed by its owner, never applied where it landed, and ne
 
 ## Writing a lesson whose generalisation has a boundary
 
-A lesson is a software-engineering `lesson` record: `Context`, `Durable lesson`, `Boundary`,
+A lesson is a `documentation` lesson record: `Context`, `Durable lesson`, `Boundary`,
 `Evidence`, `Consequence`. `lesson new` fills them from its flags. The part that decides whether it
 helps the next talk is the pair of generalisation and boundary.
 

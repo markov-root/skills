@@ -1,21 +1,36 @@
-# Target routing guidance
+# Routing guidance
 
-The normal workflow lets `doc2md` choose a route from measured benchmark evidence.
+`doc2md` chooses the extraction route; callers choose a policy profile, not an engine.
+
+## How a route is chosen today
+
+`doc2md plan INPUT` shows the result of the first two steps without extracting.
+
+1. The input's media type is detected from its bytes.
+2. Every installed adapter that declares that media type is eligible, in a fixed preference order:
+   the format's own adapter (`pdf`, `html` or `docx`) before `plaintext`, then any other adapter
+   (`pandoc`). At most three are tried.
+3. Each eligible adapter runs and is assessed; the selected result is the best `ok` attempt (else
+   the best `degraded` one) by quality score. If none is usable the result is `failed`, or `paused`
+   when an attempt was cancelled or timed out.
+
+This order is a fixed heuristic, not yet benchmark-derived; benchmark-promoted routing is planned.
 
 ## Profiles
 
-| Profile    | Intended behavior                                                              |
-| ---------- | ------------------------------------------------------------------------------ |
-| `fast`     | Local, bounded extraction with inexpensive fallbacks.                          |
-| `balanced` | Default: best measured local quality within resource budgets.                  |
-| `fidelity` | Slower layout/OCR routes when the input warrants them.                         |
-| `private`  | Forbid network fetches beyond the supplied URL and forbid external processors. |
+| Profile    | What it changes today                                             |
+| ---------- | ----------------------------------------------------------------- |
+| `balanced` | Default.                                                          |
+| `fast`     | Same routes as `balanced` for now.                                |
+| `fidelity` | Same routes as `balanced` for now.                                |
+| `private`  | Forbids every network fetch, even with `--allow-network`.         |
 
-Profiles describe policy and budgets. They do not permanently bind a format to a named dependency.
+The planned intent: `fast` adds budgets and cheaper fallbacks, `fidelity` allows slower layout and
+OCR routes. Profiles will describe policy and budgets; they do not bind a format to a dependency.
 
-## Escalation rule
+## Escalation rule (planned)
 
-Escalate only when the current attempt produces a diagnosed reason:
+Today every eligible adapter runs (step 3 above). The planned ladder escalates only when the current attempt produces a diagnosed reason:
 
 - static HTML is thin or a client-rendered shell;
 - PDF lacks a usable text layer or has broken reading order;
@@ -28,12 +43,11 @@ exists.
 
 ## Generative extraction
 
-Generative/VLM conversion is never the silent default. It requires:
+No generative or VLM route exists yet. When one is added it is never the silent default and
+requires:
 
 1. explicit user or profile permission;
 2. disclosure of provider, cost, and data egress;
 3. a provenance tier distinct from extractive/OCR text;
 4. post-conversion checks for unsupported invention;
 5. a deterministic fallback or a clearly failed result.
-
-See the project documentation for the full target ladders and benchmark policy.

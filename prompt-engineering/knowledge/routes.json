@@ -1,7 +1,7 @@
 {
   "version": 1,
   "capabilities": [
-    "image-generation",
+    "visuals image",
     "visuals"
   ],
   "routes": [
@@ -256,7 +256,7 @@
       "task": "Image generation or image editing",
       "required": [],
       "optional": [],
-      "delegate": "image-generation",
+      "delegate": "visuals image",
       "patterns": [
         "generate an image",
         "create an image",

@@ -27,7 +27,14 @@ CRUFT_SUFFIXES = (".pyc", ".pyo")
 
 
 class Refusal(ValueError):
-    """A prerequisite or evidence precondition is not satisfied."""
+    """A prerequisite or evidence precondition is not satisfied.
+
+    Keyword details (for example ``conflicts``) join the refusal payload.
+    """
+
+    def __init__(self, message, **details):
+        super().__init__(message)
+        self.details = details
 
 
 def digest(value):

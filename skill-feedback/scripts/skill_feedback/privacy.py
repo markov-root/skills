@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import json
@@ -10,7 +11,6 @@ from datetime import datetime, timezone
 
 from .model import (
     FeedbackError,
-    PrivacyReviewRequest,
     PrivacyReviewRequired,
     QUALITATIVE_PRIVACY_SCANNER_VERSION,
     _new_id,
@@ -184,13 +184,45 @@ def _likely_secret_fields(value: object) -> list[str]:
     return sorted(set(findings))
 
 
+#: Task 0073: while set (see :func:`known_clean_texts`), a key set of texts that
+#: already scanned clean; a hit skips the scan. Duck-typed (``key``/``in``/``keep``)
+#: so this module stays free of package imports beyond ``model``.
+_KNOWN_CLEAN_TEXTS = None
+
+
+@contextlib.contextmanager
+def known_clean_texts(keys):
+    """Let :func:`_text_privacy_findings` consult and extend *keys* (None: no-op).
+
+    The scan is a pure function of the text and this module's patterns, so a text
+    that scanned clean once scans clean again; only clean results are remembered.
+    """
+    global _KNOWN_CLEAN_TEXTS
+    previous = _KNOWN_CLEAN_TEXTS
+    _KNOWN_CLEAN_TEXTS = keys
+    try:
+        yield
+    finally:
+        _KNOWN_CLEAN_TEXTS = previous
+
+
 def _text_privacy_findings(text: str) -> list[dict]:
     """Return content-free privacy findings for a qualitative text value.
 
     Each finding names the pattern (``kind``), its ``severity``, and where it
     starts: 1-based ``line`` and ``column``. The matched text is never included.
     """
-    return [dict(finding) for finding in _scan_text(text)]
+    keys = _KNOWN_CLEAN_TEXTS
+    if keys is None:
+        return [dict(finding) for finding in _scan_text(text)]
+    key = keys.key(text)
+    if key in keys:
+        keys.keep(key)
+        return []
+    findings = [dict(finding) for finding in _scan_text(text)]
+    if not findings:
+        keys.keep(key)
+    return findings
 
 
 _VERSION_LABEL = re.compile(r"(?i)\b(?:version|ver|release|rev|v)\.?\s*$")
@@ -289,6 +321,8 @@ def build_review_request(
     *, skill: str, feedback_id: str, entry_sha256: str, text: str
 ) -> PrivacyReviewRequest:
     """Build the indivisible content-free tuple requiring operator authority."""
+    from .records import PrivacyReviewRequest
+
     _validate_skill_name(skill)
     if not isinstance(feedback_id, str) or not feedback_id:
         raise FeedbackError("privacy review feedback_id is required")

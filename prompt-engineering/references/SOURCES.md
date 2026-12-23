@@ -1,3 +1,16 @@
+---
+schema_version: 2
+id: "prompt-engineering-sources"
+uid: "reference-prompt-engineering-sources"
+title: "Sources"
+role: "reference"
+status: "current"
+summary: "Look up the sources that support shipped prompt guidance, including date and provenance limits."
+created: "2026-08-02"
+updated: "2026-08-14"
+owner: "prompt-engineering"
+---
+
 # Sources
 
 Annotated bibliography for the `prompt-engineering` skill. **Every citation here was run through a

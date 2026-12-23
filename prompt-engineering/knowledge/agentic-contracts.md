@@ -1,3 +1,16 @@
+---
+schema_version: 2
+id: "prompt-engineering-agentic-contracts"
+uid: "knowledge-prompt-engineering-agentic-contracts"
+title: "Agentic prompt contracts"
+role: "knowledge"
+status: "current"
+summary: "Define testable agentic prompt interfaces for tools, delegation, handoffs, and termination."
+created: "2026-08-02"
+updated: "2026-08-02"
+owner: "prompt-engineering"
+---
+
 # Agentic prompt contracts
 
 ## Tool description

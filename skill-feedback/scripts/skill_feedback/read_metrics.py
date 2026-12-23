@@ -11,7 +11,7 @@ never enters the median.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from .inventory import _version_order
 from .observation import LEVEL_BY_CODE as LEVEL_BY_CODE, LEVELS as LEVELS, median_level
@@ -30,6 +30,16 @@ BY_GROUP_BY = {
     "feature": ("skill", "feature"),
     "version": ("skill", "version"),
 }
+
+
+# Task 0085: ADR 0023 (accepted 2026-11-21) introduced ratings. Praise recorded
+# before then is mostly agent self-praise from before any rating existed; it is
+# left out of default aggregates and counted under ``excluded.legacy_praise``.
+LEGACY_PRAISE_CUTOFF = datetime(2026, 11, 21, tzinfo=timezone.utc)
+LEGACY_PRAISE_REASON = (
+    "praise recorded before ADR 0023 was accepted (2026-11-21), when ratings did "
+    "not exist yet; --include-legacy-praise restores it"
+)
 
 
 def _payload(event: dict) -> dict:
@@ -65,6 +75,75 @@ def latest_ratings(events: list[dict]) -> list[dict]:
     ]
 
 
+# Praise from the user is real signal and is never retired as legacy noise.
+USER_PRAISE_SOURCES = frozenset({"explicit_user", "observed_user"})
+
+
+def is_legacy_praise(event: dict) -> bool:
+    """Agent or automated praise recorded before :data:`LEGACY_PRAISE_CUTOFF`.
+
+    Pre-ADR-0023 praise was mostly agents praising their own work; praise whose source is
+    the user (:data:`USER_PRAISE_SOURCES`) stays in every aggregate.
+    """
+    return (
+        event.get("event_type") == "observation.recorded"
+        and _payload(event).get("kind") == "praise"
+        and event.get("source") not in USER_PRAISE_SOURCES
+        and _timestamp(event["occurred_at"]) < LEGACY_PRAISE_CUTOFF
+    )
+
+
+def split_legacy_praise(events: list[dict]) -> tuple[list[dict], list[dict]]:
+    """``(kept, legacy_praise)``: the events without and with pre-ADR-0023 praise."""
+    kept: list[dict] = []
+    legacy: list[dict] = []
+    for event in events:
+        (legacy if is_legacy_praise(event) else kept).append(event)
+    return kept, legacy
+
+
+def legacy_praise_report(
+    legacy: list[dict],
+    *,
+    included: bool,
+    skills: set[str],
+    after: datetime | None,
+    before: datetime | None,
+) -> dict:
+    """The ``excluded.legacy_praise`` block: what was left out, why, and by whom.
+
+    Counts only the praise the selection (skills and window) would otherwise hold.
+    With ``included`` nothing is excluded; ``count`` is 0 and ``included`` says so.
+    """
+    selected = [
+        event
+        for event in legacy
+        if (not skills or _skill(event) in skills) and _in_window(event, after, before)
+    ]
+    by_skill: dict[str, int] = {}
+    by_source: dict[str, int] = {}
+    for event in selected:
+        name = _skill(event) or "unknown"
+        by_skill[name] = by_skill.get(name, 0) + 1
+        source = rating_source(event)
+        by_source[source] = by_source.get(source, 0) + 1
+    return {
+        "count": 0 if included else len(selected),
+        "included": included,
+        "matching": len(selected),
+        "cutoff_exclusive": LEGACY_PRAISE_CUTOFF.date().isoformat(),
+        "reason": LEGACY_PRAISE_REASON,
+        "by_skill": dict(sorted(by_skill.items())),
+        "by_source": dict(sorted(by_source.items())),
+    }
+
+
+def rating_source(event: dict) -> str:
+    """The event's ``source`` tier (``unknown`` when absent)."""
+    source = event.get("source")
+    return source if isinstance(source, str) and source else "unknown"
+
+
 def rating_code(event: dict) -> int | None:
     """The level code of one rating, or None for ``unknown`` (or no utility)."""
     code = (_payload(event).get("utility") or {}).get("code")
@@ -97,6 +176,29 @@ def distribution(codes: list[int | None]) -> dict:
     }
 
 
+def rating_summary(events: list[dict]) -> dict:
+    """A distribution plus ``by_source`` (task 0085).
+
+    Each source gets its own distribution and median. When more than one source
+    is present the blended ``median`` is withheld (``median_withheld:
+    mixed_sources``): an owner's judgement and an agent's self-assessment never
+    collapse into one number. Blended counts stay, since counts add up honestly.
+    """
+    per_source: dict[str, list[int | None]] = {}
+    for event in events:
+        per_source.setdefault(rating_source(event), []).append(rating_code(event))
+    summary = distribution([rating_code(event) for event in events])
+    summary["by_source"] = {
+        source: distribution(codes) for source, codes in sorted(per_source.items())
+    }
+    summary["median_withheld"] = None
+    if len(per_source) > 1:
+        summary["median"] = None
+        summary["median_code"] = None
+        summary["median_withheld"] = "mixed_sources"
+    return summary
+
+
 def _rating_key(event: dict, by: str) -> list[tuple]:
     skill = _skill(event)
     if by == "feature":
@@ -113,16 +215,16 @@ def utility_groups(
     skills: set[str],
     after: datetime | None,
     before: datetime | None,
-) -> dict[tuple, list[int | None]]:
-    """Level codes per group key (the key order of :data:`BY_GROUP_BY`)."""
-    groups: dict[tuple, list[int | None]] = {}
+) -> dict[tuple, list[dict]]:
+    """Rating events per group key (the key order of :data:`BY_GROUP_BY`)."""
+    groups: dict[tuple, list[dict]] = {}
     for event in ratings:
         if skills and _skill(event) not in skills:
             continue
         if not _in_window(event, after, before):
             continue
         for key in _rating_key(event, by):
-            groups.setdefault(key, []).append(rating_code(event))
+            groups.setdefault(key, []).append(event)
     return groups
 
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.14.0 — 2026-12-15
+
+- `SKILL.md` is a router; examples marked for R4; specification moved to `dev/docs`, eight handoffs archived; dev gains a CLI declaration check, installed smoke and lanes; `components.py` split behind a stable facade (tasks: 0045, 0046, 0047).
+
+## 0.13.0 — 2026-12-15
+
+- Records go through the `documentation` CLI instead of `engineering document` (portfolio ADR
+  0008): `talk new` and `lesson new` run `documentation new` and `documentation validate`, the
+  scaffolded per-talk `docs/engineering.yaml` check runs `documentation validate`, `doctor` reports
+  the `documentation` capability, and the override variable is now `PRESENT_DOCUMENTATION`
+  (`PRESENT_ENGINEERING` is no longer read). Without `documentation`, `talk new` scaffolds docs
+  without records and `lesson new` refuses, as before.
+
 ## 0.12.0 — 2026-11-24
 
 The theme release (task 0041; components 2.0.0), from the speaker's review of the INALCO deck v2.1.0
@@ -175,7 +188,17 @@ Tasks 0024 and 0025, and the Japan pilot closed (tasks 0013, 0014).
   `@visual:` placement, versions, reuse through `library/`, and which skill checks what.
 - Changelogs and a code comment name talks generically instead of naming specific talks.
 
-## Unreleased (pilot, task 0013)
+## 0.7.1 — 2026-11-20
+
+- Deck data snapshots accept both datasets exit conventions for an incomplete page: a
+  `datasets select` that exits 8 (contract 0.4) or exits 0 with `meta.complete: false`
+  (contract 0.5, research-datasets ADR 0008) is refused as `data_too_large`, so a truncated
+  table is never snapshotted as if whole.
+
+### Pilot rounds 1–2 (task 0013)
+
+Committed on 2026-11-12 under an `Unreleased (pilot, task 0013)` heading while `SKILL.md`
+declared 0.7.0; 0.7.1 is the first release that contains it.
 
 - Components 1.1.0 (additive; every 1.0.0 gallery slide unchanged): two presenters and a kicker
   on `title_slide`; one-row contents on `section_divider`; `portrait_img` on `quote_slide`;
@@ -193,13 +216,6 @@ Tasks 0024 and 0025, and the Japan pilot closed (tasks 0013, 0014).
   bottom (advisory; found by the pilot's builders, who each wrote their own bounds script).
 - `deck build --dry-run --out DIR` keeps a preview (pptx, PDF, contact sheet, full-size page
   PNGs) outside the repository; before, a dry run could not be looked at.
-
-## 0.7.1 — 2026-11-20
-
-- Deck data snapshots accept both datasets exit conventions for an incomplete page: a
-  `datasets select` that exits 8 (contract 0.4) or exits 0 with `meta.complete: false`
-  (contract 0.5, research-datasets ADR 0008) is refused as `data_too_large`, so a truncated
-  table is never snapshotted as if whole.
 
 ## 0.7.0 — 2026-11-11
 

@@ -3,15 +3,16 @@ name: document-to-markdown
 description: >-
   Convert document-like inputs into clean, provenance-rich Markdown through a benchmark-driven
   extraction and fetching ladder. Use when the user asks to read, clean, extract, normalize, or
-  prepare a PDF, web page, HTML file, DOCX, PPTX, spreadsheet, EPUB, scanned document, or mixed
-  document batch for LLM analysis, search, grounding, or archival. Prefer this over ad hoc
+  prepare a text-layer PDF, web page, HTML file, DOCX, EPUB (with pandoc), or a batch of these for
+  LLM analysis, search, grounding, or archival. Not yet supported: PPTX, spreadsheets and scanned
+  documents that need OCR. Prefer this over ad hoc
   pdftotext, DOM stripping, or one-off format parsers because it records the source, extractor,
   quality report, warnings, and reproducible artifacts. Do not use for editing source documents,
   general image understanding, audiovisual production, crawling an entire site, or content already
   available as vetted Markdown from a canonical corpus.
 license: Apache-2.0
 metadata:
-  version: "0.3.0"
+  version: "0.4.1"
 ---
 
 # Document to Markdown
@@ -25,22 +26,32 @@ bash "$DOC2MD_SKILL/scripts/doc2md" doctor        # what routes are available
 bash "$DOC2MD_SKILL/scripts/doc2md" convert INPUT  # convert; prints the result contract as JSON
 ```
 
-`$DOC2MD_SKILL` is this skill's directory (where `SKILL.md` lives). Converted run bundles are written
-under `$DOC2MD_HOME` (default `~/.local/share/doc2md`).
+`$DOC2MD_SKILL` is this skill's directory (where `SKILL.md` lives). The examples below write
+`doc2md` as shorthand for `bash "$DOC2MD_SKILL/scripts/doc2md"`; installing the skill does not put
+a `doc2md` command on PATH. Converted run bundles are written under `$DOC2MD_HOME` (default
+`~/.local/share/doc2md`).
 
 ## Stable workflow
 
 ```bash
 doc2md convert INPUT                 # JSON result contract on stdout
+doc2md convert INPUT --json          # the same, explicitly
 doc2md convert INPUT --output out.md # write the Markdown document (with queryable frontmatter)
 doc2md convert INPUT --output -      # stream only the Markdown body to stdout
 doc2md convert URL --allow-network   # a URL fetch is opt-in
-doc2md batch MANIFEST [--resume]     # convert a newline-delimited manifest, resumably
+doc2md convert INPUT --profile fast  # policy profile: balanced (default), fast, fidelity, private
+doc2md batch MANIFEST                # convert a newline-delimited manifest of inputs
+doc2md batch MANIFEST --resume       # skip inputs already converted in this batch
 doc2md plan INPUT                    # eligible routes, no extraction
 doc2md show RUN_ID                   # re-print a prior run's result.json
 doc2md doctor                        # capability readiness + missing backends
 doc2md contract                      # stable command/result/exit-code summary
+doc2md version                       # print the doc2md version
 ```
+
+`--profile` and `--allow-network` are accepted by `convert`, `plan` and `batch`; `--json` and
+`--output` only by `convert`. Planned, not yet implemented: `status` (run history), `cleanup`
+(artifact retention) and `benchmark` (routing evaluations). Do not call them.
 
 Treat a URL, local path, or `-` for stdin as an input. Let the tool detect the media type and choose
 the extraction route. Network fetches are refused unless you pass `--allow-network`.
@@ -59,7 +70,7 @@ Use `plan` before a conversion that may require external processing, payment, un
 encrypted-input credential, or a requested page/slide/sheet/archive subset. A plan reports
 requirements; permission remains an explicit caller decision. Use `doctor` when a route or optional
 capability is unavailable. Choose either `--output -` for Markdown stdout or `--json` for the result
-contract.
+contract; with `--output -`, `--json` is ignored.
 
 ## Read the result
 
@@ -86,8 +97,8 @@ non-default profile.
 - Prefer the benchmark-supported route for the detected document stratum.
 - Treat a requested subset as partial by intent and classify missing selectors as degraded or
   failed coverage.
-- Preview `cleanup` first. Apply an unchanged cleanup plan only when the user explicitly asks to
-  remove the resolved artifacts.
+- Remove run bundles under `$DOC2MD_HOME` only when the user asks; there is no `cleanup` command
+  yet.
 - When contract evidence is missing or inconsistent, say exactly:
   `I don't know / not enough information.` Preserve a degraded or failed state instead of inferring
   success.

@@ -3,11 +3,8 @@
 
 from __future__ import annotations
 
-import argparse
-import json
 import re
 import sys
-from pathlib import Path
 
 TASKS = {"exact_ocr", "document_qa", "table", "bounding_box"}
 STATUSES = {"FOUND", "NOT_FOUND", "UNREADABLE", "AMBIGUOUS", "CONFLICT"}
@@ -307,27 +304,16 @@ def validate(payload: object) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("fixture", type=Path)
-    parser.add_argument("--json", action="store_true")
-    args = parser.parse_args(argv)
-    try:
-        result = validate(json.loads(args.fixture.read_text(encoding="utf-8")))
-    except (OSError, TypeError, ValueError, json.JSONDecodeError) as error:
-        result = {"ok": False, "errors": [f"validation error: {error}"]}
-    if args.json:
-        print(json.dumps(result, indent=2))
-    elif result["ok"]:
-        print(
-            f"vision-contract: ok · {result['cases']} cases · "
-            f"{len(result['tasks'])} tasks · "
-            f"{len(result['failure_classes'])} failure classes"
-        )
-    else:
-        for error in result["errors"]:
-            print(f"vision-contract: {error}", file=sys.stderr)
-    return 0 if result["ok"] else 1
+    from contract_io import run_contract
+
+    return run_contract(
+        "vision-contract", __doc__, argv, validate,
+        lambda data: f"{data['cases']} cases · "
+        f"{len(data['tasks'])} tasks · "
+        f"{len(data['failure_classes'])} failure classes",
+    )
 
 
 if __name__ == "__main__":
+    sys.dont_write_bytecode = True
     raise SystemExit(main())

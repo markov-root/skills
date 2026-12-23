@@ -3,10 +3,7 @@
 
 from __future__ import annotations
 
-import argparse
-import json
 import sys
-from pathlib import Path
 
 TOPOLOGIES = {"single", "manager", "handoff", "code"}
 EXPECTED_CASES = {
@@ -222,27 +219,16 @@ def validate(payload: object) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("fixture", type=Path)
-    parser.add_argument("--json", action="store_true")
-    args = parser.parse_args(argv)
-    try:
-        result = validate(json.loads(args.fixture.read_text()))
-    except (OSError, TypeError, ValueError, json.JSONDecodeError) as error:
-        result = {"ok": False, "errors": [f"validation error: {error}"]}
-    if args.json:
-        print(json.dumps(result, indent=2))
-    elif result["ok"]:
-        print(
-            f"agentic-contract: ok · {result['cases']} cases · "
-            f"{len(result['topologies'])} topologies · "
-            f"{len(result['failure_classes'])} failure classes"
-        )
-    else:
-        for error in result["errors"]:
-            print(f"agentic-contract: {error}", file=sys.stderr)
-    return 0 if result["ok"] else 1
+    from contract_io import run_contract
+
+    return run_contract(
+        "agentic-contract", __doc__, argv, validate,
+        lambda data: f"{data['cases']} cases · "
+        f"{len(data['topologies'])} topologies · "
+        f"{len(data['failure_classes'])} failure classes",
+    )
 
 
 if __name__ == "__main__":
+    sys.dont_write_bytecode = True
     raise SystemExit(main())

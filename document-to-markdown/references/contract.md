@@ -1,33 +1,40 @@
-# Target agent contract
+# Agent contract
 
-This file describes the stable target surface. It is not evidence that the CLI is implemented.
+This file describes the agent-facing surface. The commands below are implemented and run by the
+installed-artifact smoke; result fields marked as target in the sections that follow may not be
+populated yet.
 
 ## Commands
 
 ```text
-doc2md plan INPUT [SELECTION] [--profile NAME] [--json]
-doc2md convert INPUT [SELECTION] [--output PATH|-] [--profile NAME] [--json]
-doc2md batch MANIFEST [--resume RUN_ID] [--json]
-doc2md show RUN_ID [--json]
-doc2md status [--json]
-doc2md doctor [--json]
-doc2md cleanup [FILTERS] [--plan PLAN_ID] [--apply] [--json]
-doc2md contract [--json]
-doc2md benchmark ...
+doc2md convert INPUT [--json] [--output PATH|-] [--profile NAME] [--allow-network]
+doc2md plan INPUT [--profile NAME] [--allow-network]
+doc2md batch MANIFEST [--resume] [--profile NAME] [--allow-network]
+doc2md show RUN_ID
+doc2md doctor
+doc2md contract
+doc2md version
 ```
 
-`INPUT` is a local path, an HTTP(S) URL, or `-` for stdin. `--profile` constrains policy; it does not
-name an extractor. `SELECTION` is a bounded page, slide, sheet, or archive-entry request. The default
-profile is local, extractive, and benchmark-routed.
+`INPUT` is a local path, an HTTP(S) URL, or `-` for stdin. `--profile` (`balanced` by default,
+`fast`, `fidelity` or `private`) constrains policy; it does not name an extractor. A URL is fetched
+only with `--allow-network`. `--resume` is a flag: it skips inputs this batch already recorded as
+converted. `convert` prints the result contract as JSON unless `--output` is given; `--json` asks for
+it explicitly.
 
 `plan` may resolve, safely acquire the minimum evidence needed for detection, and report eligible
 routes, but it performs no extraction, paid processing, or external processor upload. `doctor`
 reports capability readiness and missing requirements without treating ambient credentials as
-permission. `cleanup` is a dry run unless `--apply` references the exact unchanged plan.
+permission.
 
-`--output -` writes only Markdown to stdout and is incompatible with `--json`; the provenance result
-remains discoverable through the emitted run ID. Encrypted-document secrets are accepted only
-through a protected file/file-descriptor channel or trusted library callback, never as an argv value.
+Planned, not implemented and not accepted by the parser: `status` (run history and store state),
+`cleanup` (artifact retention, a dry run unless applied to an unchanged plan), `benchmark` (routing
+evaluations), page/slide/sheet selectors, and `--json` on commands other than `convert`.
+
+`--output -` writes only Markdown to stdout and `--json` is then ignored. The result is still
+written to the run bundle under `$DOC2MD_HOME`, but no run ID is printed with the Markdown yet.
+Target, not implemented: encrypted-document secrets are to be accepted only through a protected
+file/file-descriptor channel or trusted library callback, never as an argv value.
 
 ## Conversion result
 

@@ -10,9 +10,10 @@ error exits 0 silently (one stderr line when ``SKILL_FEEDBACK_DEBUG`` is set).
   ``invocation.finished`` under one lock and one fsync. Nothing is printed.
 - ``stop``: the capabilities used this session (hook-recorded and ``run``-wrapped)
   without a rating this session are named once, as a blocking Stop decision.
-- ``session-start``: earlier sessions that ended with unrated capabilities, and notes
-  resolved since the last session start for capabilities used, are named once as
-  ``additionalContext``.
+- ``session-start``: earlier sessions that ended with unrated capabilities, notes
+  resolved since the last session start for capabilities used, and how many of those
+  capabilities' notes are closable (task done, note still open; task 0083) are named
+  once as ``additionalContext``.
 
 Per-session state lives in ``$SKILL_FEEDBACK_HOME/hook-state/`` (content-free: hashed
 session ids, capability ids, timestamps).
@@ -41,6 +42,9 @@ from .cmd_common import (
     _build_event,
     _origin,
     _stored_session_id,
+)
+from .cli_options import (
+    ParserSpec,
 )
 
 HARNESSES = ("claude-code",)
@@ -247,6 +251,21 @@ def _resolved_since(since: str, capabilities: set[str]) -> list[str]:
     return ids
 
 
+def _closable_count(capabilities: set[str]) -> int:
+    """Closable notes (task done, note still open) for the capabilities used (task 0083).
+
+    Imported lazily so the hook's fast path stays off the read model; any failure
+    counts zero rather than costing the rest of the session-start context.
+    """
+    try:
+        from .closable import closable_count
+
+        return closable_count(sorted(capabilities))
+    except Exception as exc:  # noqa: BLE001 - fail-open like every hook path
+        _debug(f"closable: {type(exc).__name__}: {exc}")
+        return 0
+
+
 def _session_start(harness: str, payload: dict) -> int:
     if _origin() == "test":
         return 0
@@ -319,6 +338,12 @@ def _session_start(harness: str, payload: dict) -> int:
                     f"skill-feedback: {len(resolved)} note(s) resolved since the last "
                     f"session for capabilities you used: {shown}{more}."
                 )
+            closable = _closable_count(used_since)
+            if closable:
+                lines.append(
+                    f"skill-feedback: {closable} notes closable "
+                    "(skill-feedback review --closable)"
+                )
         _write_state(
             _harness_state_path(harness),
             {**harness_state, "last_session_start": _utc_now()},
@@ -365,3 +390,22 @@ def hook_main(rest: list[str]) -> int:
             _debug(f"bad arguments: {rest!r}")
         return 0
     return cmd_hook(args)
+
+
+# ---------------------------------------------------------------------------
+# Parser specs (task 0087): this family's parsers live beside its handlers;
+# `commands` collects PARSER_SPECS into the one command registry.
+# ---------------------------------------------------------------------------
+
+
+def _build_hook(prog: str) -> argparse.ArgumentParser:
+    return build_hook_parser(prog)
+
+
+def _invoke_hook(command, rest: list[str]) -> int:
+    return hook_main(rest)
+
+
+PARSER_SPECS: dict[str, ParserSpec] = {
+    "hook": ParserSpec(_build_hook, _invoke_hook),
+}

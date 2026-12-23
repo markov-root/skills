@@ -144,8 +144,7 @@ def _provenance_for(
     if "/" not in rules:
         raise ResolutionError("provenance rules need a '/' resolver-derived fallback")
     normalized = {
-        str(path).rstrip("/") or "/": _thaw(_freeze(record))
-        for path, record in rules.items()
+        str(path).rstrip("/") or "/": _thaw(_freeze(record)) for path, record in rules.items()
     }
     entries: list[dict[str, Any]] = []
     for path in _leaf_paths(execution):

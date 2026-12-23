@@ -7,37 +7,22 @@ import json
 import os
 import re
 import subprocess
-import sys
+from functools import lru_cache
 from pathlib import Path
 
 from .model import (
     FeedbackError,
     NotFound,
+    SELF_INSTRUMENTED_MARKER,
     SKILL_NAME_PATTERN,
+    WRAPPER_MARKER,
     _is_plugin_reference,
     _validate_skill_name,
     _validate_skill_reference,
 )
+from .storage import FEEDBACK_HOME
 
 HOME = Path(os.environ.get("HOME", str(Path.home())))
-
-
-def _feedback_home() -> Path:
-    legacy = HOME / "Skills" / "exported-data" / "skill-feedback"
-    if legacy.exists():
-        return legacy
-    if sys.platform == "win32":
-        local = Path(os.environ.get("LOCALAPPDATA", HOME / "AppData" / "Local"))
-        return local / "Skill Feedback"
-    if sys.platform == "darwin":
-        return HOME / "Library" / "Application Support" / "Skill Feedback"
-    state = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local" / "state"))
-    return state / "skill-feedback"
-
-
-FEEDBACK_HOME = Path(
-    os.environ.get("SKILL_FEEDBACK_HOME", _feedback_home())
-).expanduser()
 
 
 def known_skills() -> list[str]:
@@ -310,10 +295,97 @@ def _scripts_executables(skill_artifact: Path) -> dict:
     try:
         for path in sorted(scripts.iterdir()):
             if path.is_file() and os.access(path, os.X_OK):
-                out[path.stem] = f"scripts/{path.name}"
+                # Task 0015: ``homelab`` and ``homelab.py`` share a stem; key the
+                # later one by its full name so neither hides the other.
+                key = path.stem if path.stem not in out else path.name
+                out[key] = f"scripts/{path.name}"
     except OSError:
         return {}
     return out
+
+
+def _cli_json_commands(skill_artifact: Path) -> dict | None:
+    """Commands an artifact declares in ``assets/cli.json``, else None (task 0015).
+
+    ``assets/cli.json`` is the command contract Skill Manager publishes PATH
+    launchers from, so it is the authoritative declaration of the agent-facing
+    CLI. A file without a ``commands`` object declares no command (it may carry
+    only ``feedback.envelope``). A malformed declaration raises ValueError so the
+    inventory entry is reported invalid instead of silently re-derived."""
+    path = skill_artifact / "assets" / "cli.json"
+    if not path.is_file():
+        return None
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        raise ValueError(f"assets/cli.json is unreadable: {exc}") from exc
+    if not isinstance(manifest, dict):
+        raise ValueError("assets/cli.json is not a JSON object")
+    commands = manifest.get("commands")
+    if commands is None:
+        return None
+    if not isinstance(commands, dict):
+        raise ValueError("assets/cli.json commands is not an object")
+    out: dict[str, str] = {}
+    for name, spec in commands.items():
+        target = spec.get("path") if isinstance(spec, dict) else None
+        if not isinstance(target, str) or not target:
+            raise ValueError(f"assets/cli.json command {name!r} has no path")
+        normal = os.path.normpath(target)
+        if os.path.isabs(normal) or normal.split(os.sep)[0] == "..":
+            raise ValueError(
+                f"assets/cli.json command {name!r} path leaves the artifact"
+            )
+        out[name] = normal
+    return out or None
+
+
+def _carries_feedback_marker(path: Path) -> bool:
+    try:
+        with path.open(encoding="utf-8") as handle:
+            head = handle.read(4096)
+    except (OSError, UnicodeDecodeError):
+        return False
+    return WRAPPER_MARKER in head or SELF_INSTRUMENTED_MARKER in head
+
+
+def _declared_cli(skill_artifact: Path) -> dict:
+    """Declared CLI boundary of a filesystem-discovered artifact (task 0015).
+
+    1. ``assets/cli.json`` commands, when present, are the declaration; other
+       executable scripts are reported as undeclared, not counted.
+    2. Without one, a Feedback-owned adapter in ``scripts/`` is the skill's
+       opt-in; every executable script then counts, conservatively, because
+       nothing says which of them agents actually invoke (an adapter beside a
+       public raw target must not hide that target).
+    3. Otherwise nothing is declared; executables are listed as undeclared."""
+    executables = _scripts_executables(skill_artifact)
+    declared = _cli_json_commands(skill_artifact)
+    if declared is not None:
+        paths = set(declared.values())
+        return {
+            "declaration": "cli-json",
+            "executables": declared,
+            "undeclared_executables": {
+                name: target
+                for name, target in executables.items()
+                if os.path.normpath(target) not in paths
+            },
+        }
+    if any(
+        _carries_feedback_marker(skill_artifact / target)
+        for target in executables.values()
+    ):
+        return {
+            "declaration": "feedback-adapter",
+            "executables": executables,
+            "undeclared_executables": {},
+        }
+    return {
+        "declaration": None,
+        "executables": {},
+        "undeclared_executables": executables,
+    }
 
 
 def _installed_skill_dirs(root: Path) -> list[tuple[str, Path]]:
@@ -431,14 +503,21 @@ def _inventory_from_filesystem() -> dict:
     for name in sorted(seen):
         root = seen[name]
         artifact = _artifact_root(root)
+        try:
+            cli = _declared_cli(artifact)
+            invalid = None
+        except ValueError as exc:
+            cli = {"declaration": "cli-json", "executables": {}}
+            invalid = str(exc)
         entries.append(
             {
                 "name": name,
                 "capability": "cli" if (artifact / "scripts").is_dir() else None,
                 "invoke": None,
                 "source": str(artifact),
-                "executables": _scripts_executables(artifact),
-                "invalid": None,
+                "invalid": invalid,
+                "undeclared_executables": {},
+                **cli,
             }
         )
     return {
@@ -548,19 +627,54 @@ def _declared_name(repo: Path) -> str | None:
     return None
 
 
+@lru_cache(maxsize=8)
+def _working_tree_root(cwd: Path) -> Path | None:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(cwd), "rev-parse", "--show-toplevel"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode:
+        return None
+    root = Path(result.stdout.rstrip("\n"))
+    return root if root.is_absolute() else None
+
+
+def worktree_feedback_dir(name: str) -> Path | None:
+    """The current checkout's existing, in-tree monorepo feedback directory."""
+    if not SKILL_NAME_PATTERN.fullmatch(name):
+        return None
+    try:
+        root = _working_tree_root(Path.cwd())
+        if root is None:
+            return None
+        directory = root / name / "dev" / "docs" / "feedback"
+        if directory.is_dir() and directory.resolve().is_relative_to(root):
+            return directory
+    except (OSError, RuntimeError):
+        pass
+    return None
+
+
 def feedback_dir(name: str, override: str | None = None) -> Path:
-    """Resolve where feedback for *name* should be written.
+    """Resolve where feedback for *name* should be read or written.
 
     Preference order:
       1. explicit --dir override
-      2. a source repo under SKILLS_HOME that declares ``name`` (public/
+      2. the current git worktree's existing ``<name>/dev/docs/feedback``
+      3. a source repo under SKILLS_HOME that declares ``name`` (public/
          SKILL.md, a repo-root or legacy ``skill/SKILL.md``, or the recorded
          child-folder deviation) — the source workspace wins over any
          installed copy
-      3. the source repo behind the registry ``skill_dir`` (follow symlinks, walk
+      4. the source repo behind the registry ``skill_dir`` (follow symlinks, walk
          up to the nearest .git / skill.toml)
-      4. the installed skill dir itself (vendored skills with no source repo)
-      5. an installed Claude, Agent Skills, or Codex system skill directory
+      5. the installed skill dir itself (vendored skills with no source repo)
+      6. an installed Claude, Agent Skills, or Codex system skill directory
 
     Plugin references (``plugin:name``) have no local source workspace; this
     raises NotFound and the caller routes their notes to the private outbox.
@@ -574,14 +688,18 @@ def feedback_dir(name: str, override: str | None = None) -> Path:
             "qualitative notes are held in the private outbox instead"
         )
 
+    directory = worktree_feedback_dir(name)
+    if directory is not None:
+        return directory
+
     repo = source_repo_by_name(name)
     if repo is not None:
-        return _resolve_feedback_root(repo)
+        return _resolve_feedback_root(repo).absolute()
 
     skill_dir = registry_skill_dir(name)
     if skill_dir is not None:
         real = skill_dir.resolve() if skill_dir.exists() else skill_dir
-        return _resolve_feedback_root(real)
+        return _resolve_feedback_root(real).absolute()
 
     installed = installed_skill_dir(name)
     if installed is not None:
@@ -592,6 +710,53 @@ def feedback_dir(name: str, override: str | None = None) -> Path:
         f"known skills: {', '.join(known_skills()) or '(registry empty)'}\n"
         f"pass --dir PATH to write feedback somewhere explicit."
     )
+
+
+# Task 0093 AC-4: whether a skill id has a canonical source home its notes are
+# delivered to. Plugin and capability references (``plugin:name``, ``mcp:x``)
+# never do: their notes live in the private outbox for good, and `where`,
+# `onboard` and `doctor` say so instead of implying a writable source.
+HOME_CANONICAL = "canonical"
+HOME_NONE = "no_canonical_home"
+
+
+def canonical_home_state(name: str, override: str | None = None) -> str:
+    """``no_canonical_home`` for a plugin reference without --dir, else ``canonical``."""
+    if override is None and _is_plugin_reference(name):
+        return HOME_NONE
+    return HOME_CANONICAL
+
+
+def no_canonical_home_skills() -> list[dict]:
+    """Plugin references that hold notes in the outbox, with their note-file count.
+
+    The outbox directory name maps ':' to '--' (task 0069); the reverse mapping
+    takes the first '--', which is unambiguous for Agent Skills names (the spec
+    forbids consecutive hyphens). Content-free: ids and counts only.
+    """
+    root = FEEDBACK_HOME / "note-outbox"
+    found = []
+    try:
+        directories = sorted(path for path in root.iterdir() if path.is_dir())
+    except OSError:
+        return []
+    for directory in directories:
+        if "--" not in directory.name:
+            continue
+        reference = directory.name.replace("--", ":", 1)
+        try:
+            _validate_skill_reference(reference)
+        except FeedbackError:
+            continue
+        feedback = directory / "docs" / "feedback"
+        try:
+            files = sum(1 for path in feedback.glob("*.md") if path.is_file())
+        except OSError:
+            files = 0
+        found.append(
+            {"skill": reference, "home_state": HOME_NONE, "note_files": files}
+        )
+    return found
 
 
 def _resolve_feedback_root(target: Path) -> Path:
@@ -799,6 +964,25 @@ def changelog_releases(text: str) -> list[dict]:
             }
         )
     return releases
+
+
+def newest_release(name: str) -> str | None:
+    """The newest dated release in *name*'s CHANGELOG (task 0092 AC-3).
+
+    Newest by date; on a tie the heading nearer the top wins (newest on top).
+    None when the skill has no CHANGELOG or no dated release heading.
+    """
+    changelog = skill_changelog(name)
+    if changelog is None:
+        return None
+    try:
+        text = changelog.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise FeedbackError(f"cannot read {changelog}: {exc}") from exc
+    releases = changelog_releases(text)
+    if not releases:
+        return None
+    return max(releases, key=lambda item: item["date"])["version"]
 
 
 def release_window(name: str, version: str) -> dict:

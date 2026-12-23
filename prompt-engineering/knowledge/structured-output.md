@@ -1,3 +1,16 @@
+---
+schema_version: 2
+id: "prompt-engineering-structured-output"
+uid: "knowledge-prompt-engineering-structured-output"
+title: "Structured extraction and classification"
+role: "knowledge"
+status: "current"
+summary: "Define bounded output schemas, allowed labels, and failure or abstention states."
+created: "2026-08-02"
+updated: "2026-08-02"
+owner: "prompt-engineering"
+---
+
 # Structured extraction and classification
 
 Use this module to design prompts and schemas for extraction or classification. Provider API syntax
